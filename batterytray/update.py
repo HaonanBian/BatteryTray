@@ -418,9 +418,9 @@ def _replace_script(target: Path, source: Path, backup: Path,
     because a user who cannot start the app has no way to fix that on
     their own.
 
-    The new copy is started through a small launcher of its own. A
-    program that is started straight from the command interpreter is
-    killed together with it, so it would never get a chance to run.
+    The new copy is started with ``start``, which lets it live on after
+    the interpreter is gone. The helper runs without a window of its own,
+    so this does not put anything on the screen.
     """
     folder = Path(tempfile.gettempdir()) / "batterytray-update"
     folder.mkdir(parents=True, exist_ok=True)
@@ -428,21 +428,9 @@ def _replace_script(target: Path, source: Path, backup: Path,
     # The list of the running programs is written to a file, because the
     # pipe of a command does not survive the quoting of a batch file.
     listing = folder / "tasks.txt"
-    # The launcher starts the new copy. It has to be a file of its own,
-    # because a program that is started straight from the command
-    # interpreter is killed together with it.
-    launcher = folder / "launch.bat"
     # The files are written as they are, without the extra carriage
     # return that writing text on Windows would add: a line that ends in
     # two of them confuses the command interpreter.
-    launcher.write_text(
-        "@echo off\r\n"
-        # The new copy must not inherit the answers of the bootloader of
-        # the running copy: they point at the folder that was unpacked
-        # for it, and that folder is deleted when it exits.
-        + "".join(f'set "{name}="\r\n' for name in FROZEN_ENVIRONMENT)
-        + f'start "" "{target}"\r\n',
-        encoding="mbcs", errors="replace", newline="")
     script.write_text(
         "@echo off\r\n"
         # Wait until the running copy is really gone. The loop gives up
@@ -468,8 +456,15 @@ def _replace_script(target: Path, source: Path, backup: Path,
         # Without the new file the old one has to come back, otherwise
         # the user is left without the app.
         f'if not exist "{target}" goto restore\r\n'
-        # The new copy is only started when the swap worked.
-        f'start "" "{launcher}"\r\n'
+        # The new copy must not inherit the answers of the bootloader of
+        # the running copy: they point at the folder that was unpacked
+        # for it, and that folder is deleted when it exits.
+        + "".join(f'set "{name}="\r\n' for name in FROZEN_ENVIRONMENT)
+        # The new copy is only started when the swap worked. It must not be
+        # started from a window of its own: a batch file that is opened with
+        # ``start`` is run by a command interpreter that stays open
+        # afterwards, and the user is left with a black window.
+        + f'start "" "{target}"\r\n'
         # The old file is kept for a while, in case the new one fails.
         "ping 127.0.0.1 -n 3 > nul\r\n"
         f'del /q "{backup}" > nul 2>nul\r\n'
@@ -478,6 +473,8 @@ def _replace_script(target: Path, source: Path, backup: Path,
         f'move /y "{backup}" "{target}" > nul 2>nul\r\n'
         ":done\r\n"
         "del \"%~f0\"\r\n"
+        # The folder cannot be removed from inside itself.
+        "cd /d \"%TEMP%\"\r\n"
         "rmdir \"%~dp0\" 2>nul\r\n"
         "exit /b 0\r\n",
         encoding="mbcs", errors="replace", newline="")

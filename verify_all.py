@@ -4707,12 +4707,13 @@ def test_the_update_script_waits_for_the_app_and_starts_it_again():
     assert "start" in text
 
 
-def test_the_new_copy_is_started_by_a_launcher_of_its_own():
-    """A program that is started from the command interpreter is killed.
+def test_the_new_copy_is_started_without_a_window_of_its_own():
+    """The new copy is started with start, and nothing is left on screen.
 
-    The program would never get a chance to run when it is started
-    straight from the interpreter, so the launcher has to be a file of
-    its own.
+    A batch file that is opened with start is run by a command interpreter
+    that stays open when the file is done, and every update used to leave
+    a black window behind. The helper already runs without a window, so it
+    starts the program itself.
     """
     from pathlib import Path
 
@@ -4720,18 +4721,19 @@ def test_the_new_copy_is_started_by_a_launcher_of_its_own():
     source = Path("C:/app/BatteryTray.exe.new")
     backup = Path("C:/app/BatteryTray.exe.old")
     script = update._replace_script(target, source, backup, 4321)
+    launcher = Path(str(script).replace("replace.bat", "launch.bat"))
+    launcher.unlink(missing_ok=True)  # a leftover of an older update
     try:
         text = script.read_text(encoding="mbcs", errors="replace")
-        launcher = Path(str(script).replace("replace.bat", "launch.bat"))
-        launcher_text = launcher.read_text(encoding="mbcs", errors="replace")
+        starts_launcher = launcher.exists()
     finally:
         script.unlink(missing_ok=True)
         launcher.unlink(missing_ok=True)
-    # The script starts the launcher and not the program itself.
-    assert "launch.bat" in text
-    assert f'start "" "{target}"' not in text
-    # The launcher starts the program.
-    assert f'start "" "{target}"' in launcher_text
+    # The program is started by the helper itself, and no launcher is made.
+    assert f'start "" "{target}"' in text
+    assert not starts_launcher
+    # Start detaches the program, so it lives on without the interpreter.
+    assert "start /wait" not in text
 
 
 def test_the_start_does_not_stand_inside_a_block():
@@ -4753,8 +4755,8 @@ def test_the_start_does_not_stand_inside_a_block():
     # The start stands on its own, with a jump around it.
     assert "goto done" in text
     start_line = [line for line in text.splitlines()
-                  if "launch.bat" in line and "start" in line]
-    assert start_line, "the launcher has to be started"
+                  if "start" in line and "BatteryTray.exe" in line]
+    assert start_line, "the new copy has to be started"
     # The line of the start is not inside a block.
     assert not start_line[0].strip().startswith("(")
 
@@ -4774,19 +4776,15 @@ def test_the_update_script_has_clean_line_endings():
     source = Path("C:/app/BatteryTray.exe.new")
     backup = Path("C:/app/BatteryTray.exe.old")
     script = update._replace_script(target, source, backup, 4321)
-    launcher = Path(str(script).replace("replace.bat", "launch.bat"))
     try:
         script_raw = script.read_bytes()
-        launcher_raw = launcher.read_bytes()
     finally:
         script.unlink(missing_ok=True)
-        launcher.unlink(missing_ok=True)
     assert b"\r\r\n" not in script_raw
-    assert b"\r\r\n" not in launcher_raw
     assert b"\r\n" in script_raw
 
 
-def test_the_launcher_drops_the_unpacked_folder_of_the_running_copy():
+def test_the_update_drops_the_unpacked_folder_of_the_running_copy():
     """The new copy has to unpack its own files.
 
     The program is frozen with PyInstaller. The bootloader of the running
@@ -4802,16 +4800,32 @@ def test_the_launcher_drops_the_unpacked_folder_of_the_running_copy():
     source = Path("C:/app/BatteryTray.exe.new")
     backup = Path("C:/app/BatteryTray.exe.old")
     script = update._replace_script(target, source, backup, 4321)
-    launcher = Path(str(script).replace("replace.bat", "launch.bat"))
     try:
-        text = launcher.read_text(encoding="mbcs", errors="replace")
+        text = script.read_text(encoding="mbcs", errors="replace")
     finally:
         script.unlink(missing_ok=True)
-        launcher.unlink(missing_ok=True)
     for name in update.FROZEN_ENVIRONMENT:
         assert f'set "{name}="' in text, name
     # The variables are dropped before the program is started.
     assert text.index('set "_MEIPASS="') < text.index('start ""')
+
+
+def test_the_helper_removes_its_own_folder():
+    """The helper leaves no empty folder behind."""
+    from pathlib import Path
+
+    target = Path("C:/app/BatteryTray.exe")
+    source = Path("C:/app/BatteryTray.exe.new")
+    backup = Path("C:/app/BatteryTray.exe.old")
+    script = update._replace_script(target, source, backup, 4321)
+    try:
+        text = script.read_text(encoding="mbcs", errors="replace")
+    finally:
+        script.unlink(missing_ok=True)
+    # The folder cannot be removed from inside itself.
+    leave = text.index('cd /d "%TEMP%"')
+    remove = text.index('rmdir "%~dp0"')
+    assert leave < remove
 
 
 def test_the_update_helper_does_not_hand_them_on_to_the_launcher(
@@ -4854,7 +4868,6 @@ def test_the_update_helper_does_not_hand_them_on_to_the_launcher(
     script = Path(calls[0][0][-1])
     assert script.name == "replace.bat"
     script.unlink(missing_ok=True)
-    (script.parent / "launch.bat").unlink(missing_ok=True)
 
 
 def test_one_mouse_is_shown_once_when_it_answers_over_two_connections(
