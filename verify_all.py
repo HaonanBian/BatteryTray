@@ -1885,7 +1885,7 @@ class _RecordingWindow:
         self.pending.append((func, args))
 
 
-def _low_battery_app(threshold=30):
+def _low_battery_app(threshold=30, repeat=True):
     """An app that only decides, with a window that only records."""
     from batterytray.app import TrayApp
     from batterytray.config import Config
@@ -1893,6 +1893,7 @@ def _low_battery_app(threshold=30):
     config = Config()
     config.low_battery_threshold = threshold
     config.notify_low_battery = True
+    config.low_battery_repeat = repeat
     app = TrayApp(config=config)
     window = _RecordingWindow()
     app._window = window
@@ -1933,6 +1934,21 @@ def test_a_reminder_comes_back_after_half_an_hour():
     app._notified["Razer"] = (25, time.monotonic() - 31 * 60)
     app._check_low_battery([device])
     assert len(window.pending) == 2
+
+
+def test_one_reminder_per_charge_when_the_repeat_is_off():
+    """The old behaviour is still available, and it is what the box turns off."""
+    from batterytray.app import Device
+
+    app, window = _low_battery_app(repeat=False)
+    app._check_low_battery([Device("Razer", 25)])
+    app._check_low_battery([Device("Razer", 18)])
+    app._notified["Razer"] = (18, time.monotonic() - 31 * 60)
+    app._check_low_battery([Device("Razer", 18)])
+    assert len(window.pending) == 1, "once per charge means once"
+    app._check_low_battery([Device("Razer", 90)])
+    app._check_low_battery([Device("Razer", 25)])
+    assert len(window.pending) == 2, "charging starts a new cycle"
 
 
 def test_charging_resets_the_reminder():
@@ -3667,14 +3683,37 @@ def test_the_settings_dialog_keeps_the_settings(gui_window):
         dialog.kind_vars["controller"].set(True)
         dialog.threshold_var.set(35)
         dialog.notify_var.set(False)
+        dialog.repeat_var.set(False)
         dialog._confirm()
 
         assert dialog.result is not None
         assert "controller" in dialog.result.enabled_kinds
         assert dialog.result.low_battery_threshold == 35
         assert dialog.result.notify_low_battery is False
+        assert dialog.result.low_battery_repeat is False
         # The settings the dialog does not show are carried over.
         assert dialog.result.custom_names == config.custom_names
+    finally:
+        try:
+            dialog.destroy()
+        except Exception:
+            pass
+
+
+def test_the_settings_dialog_offers_the_repeat_box(gui_window):
+    """Repeat reminders are on by default, and the box turns them off."""
+    from batterytray.settingsdialog import SettingsDialog
+
+    config = Config()
+    assert config.low_battery_repeat is True
+
+    dialog = SettingsDialog(gui_window, config, gui_window.family, gui_window.dpi)
+    try:
+        assert dialog.repeat_var.get() is True
+        dialog.repeat_var.set(False)
+        dialog._confirm()
+        assert dialog.result is not None
+        assert dialog.result.low_battery_repeat is False
     finally:
         try:
             dialog.destroy()
@@ -3726,12 +3765,14 @@ def test_applying_the_settings_saves_them(tmp_path, monkeypatch):
     new_config = Config()
     new_config.set_enabled_kinds(["headset", "controller"])
     new_config.low_battery_threshold = 30
+    new_config.low_battery_repeat = False
 
     app.apply_config(new_config)
 
     assert app.config.low_battery_threshold == 30
     loaded = Config.load()
     assert loaded.low_battery_threshold == 30
+    assert loaded.low_battery_repeat is False
     assert set(loaded.enabled_kinds) == {"headset", "controller"}
 
 

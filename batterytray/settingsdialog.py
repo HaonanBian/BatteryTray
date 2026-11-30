@@ -386,6 +386,11 @@ class SettingsDialog(tk.Toplevel):
 
         self.notify_var = tk.BooleanVar(value=config.notify_low_battery)
         self._check(self._row(card), "启用低电量通知", self.notify_var)
+
+        self.repeat_var = tk.BooleanVar(value=config.low_battery_repeat)
+        self._check(
+            self._row(card),
+            "重复提醒（每降 5 个点或每半小时再说一次）", self.repeat_var)
         return block
 
     def _interval_block(self, config: Config) -> tk.Frame:
@@ -618,6 +623,7 @@ class SettingsDialog(tk.Toplevel):
             hide_disconnected=self.disconnected_var.get(),
             low_battery_threshold=self._clamped_threshold(),
             notify_low_battery=self.notify_var.get(),
+            low_battery_repeat=self.repeat_var.get(),
             autostart=self._autostart,
             devices=self._devices,
             custom_names=dict(self._custom_names),

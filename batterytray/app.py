@@ -643,9 +643,12 @@ class TrayApp:
                 self._notified.pop(device.name, None)
                 continue
             last = self._notified.get(device.name)
-            due = (last is None
-                   or device.percent <= last[0] - LOW_BATTERY_DROP
-                   or now - last[1] >= LOW_BATTERY_REPEAT_SECONDS)
+            if self.config.low_battery_repeat:
+                due = (last is None
+                       or device.percent <= last[0] - LOW_BATTERY_DROP
+                       or now - last[1] >= LOW_BATTERY_REPEAT_SECONDS)
+            else:
+                due = last is None
             if not due:
                 continue
             self._notified[device.name] = (device.percent, now)

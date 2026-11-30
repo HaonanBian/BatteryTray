@@ -53,6 +53,9 @@ class Config:
     low_battery_threshold: int = 20
     # Notify when a device crosses the threshold.
     notify_low_battery: bool = True
+    # Mention a device again while it keeps dropping or stays low, instead
+    # of only once per charge.
+    low_battery_repeat: bool = True
     # Start with Windows.
     autostart: bool = False
     # Explicit whitelist of device names. Empty means "auto-detect".
