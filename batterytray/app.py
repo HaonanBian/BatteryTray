@@ -415,6 +415,14 @@ def _open_startup_folder(icon: pystray.Icon, item, config: Config) -> None:
             pass
 
 
+# A reminder is easy to miss: it is only up for a few seconds, and it can
+# land while the screen is locked. A device that keeps dropping gets
+# another reminder every few points, and one more every half hour while
+# it stays below the threshold.
+LOW_BATTERY_DROP = 5
+LOW_BATTERY_REPEAT_SECONDS = 30 * 60
+
+
 class TrayApp:
     """Owns the tray icon, the window and the polling thread."""
 
@@ -427,7 +435,8 @@ class TrayApp:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._lock = threading.Lock()
-        self._notified: set[str] = set()
+        # Device name -> (percent, monotonic time) of the last reminder.
+        self._notified: dict[str, tuple[int, float]] = {}
         # When set, the main window is shown as soon as the app starts.
         self.show_window_on_start = False
 
@@ -618,17 +627,28 @@ class TrayApp:
                     pass
 
     def _check_low_battery(self, devices: list[Device]) -> None:
-        """Sends a Windows notification when a device gets low."""
+        """Sends a reminder when a device gets low, and again if it stays low.
+
+        The card is only up for a few seconds, so a single reminder is easy
+        to miss — it may even land while the screen is locked. A device that
+        keeps dropping is mentioned again every few points, and once more
+        every half hour while it stays below the threshold.
+        """
         if not self.config.notify_low_battery:
             return
         threshold = self.config.low_battery_threshold
+        now = time.monotonic()
         for device in devices:
             if device.percent is None or device.percent > threshold:
-                self._notified.discard(device.name)
+                self._notified.pop(device.name, None)
                 continue
-            if device.name in self._notified:
+            last = self._notified.get(device.name)
+            due = (last is None
+                   or device.percent <= last[0] - LOW_BATTERY_DROP
+                   or now - last[1] >= LOW_BATTERY_REPEAT_SECONDS)
+            if not due:
                 continue
-            self._notified.add(device.name)
+            self._notified[device.name] = (device.percent, now)
             self._notify(device)
 
     def _notify(self, device: Device) -> None:

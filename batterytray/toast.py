@@ -33,7 +33,7 @@ ICON_HEIGHT = 25
 NAME_X = 16 + ICON_WIDTH + 14
 
 # How long the card stays and how it comes and goes.
-VISIBLE_MS = 7000
+VISIBLE_MS = 10000
 FADE_STEPS = 10
 FADE_MS = 18
 

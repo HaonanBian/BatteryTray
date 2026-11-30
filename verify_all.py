@@ -1872,6 +1872,80 @@ def test_the_low_battery_reminder_is_built_on_the_window_thread():
     assert window.cards == [device]
 
 
+class _RecordingWindow:
+    """Stands in for the window and keeps the queued reminders."""
+
+    dpi = 96.0
+    family = "Segoe UI"
+
+    def __init__(self):
+        self.pending = []
+
+    def post(self, func, *args):
+        self.pending.append((func, args))
+
+
+def _low_battery_app(threshold=30):
+    """An app that only decides, with a window that only records."""
+    from batterytray.app import TrayApp
+    from batterytray.config import Config
+
+    config = Config()
+    config.low_battery_threshold = threshold
+    config.notify_low_battery = True
+    app = TrayApp(config=config)
+    window = _RecordingWindow()
+    app._window = window
+    return app, window
+
+
+def test_a_low_battery_reminder_is_not_repeated_on_every_poll():
+    """The reminder is a warning, not a tick that runs every poll."""
+    from batterytray.app import Device
+
+    app, window = _low_battery_app()
+    device = Device("Razer Viper V3 Pro Wireless", 25)
+    for _ in range(4):
+        app._check_low_battery([device])
+    assert len(window.pending) == 1
+
+
+def test_a_reminder_comes_back_when_the_battery_keeps_dropping():
+    """A missed card must not silence the device for the whole cycle."""
+    from batterytray.app import Device
+
+    app, window = _low_battery_app()
+    app._check_low_battery([Device("Razer", 25)])
+    app._check_low_battery([Device("Razer", 22)])
+    assert len(window.pending) == 1, "two points is the same warning"
+    app._check_low_battery([Device("Razer", 20)])
+    assert len(window.pending) == 2
+
+
+def test_a_reminder_comes_back_after_half_an_hour():
+    """A device that stays low is mentioned again now and then."""
+    from batterytray.app import Device
+
+    app, window = _low_battery_app()
+    device = Device("Razer", 25)
+    app._check_low_battery([device])
+    assert len(window.pending) == 1
+    app._notified["Razer"] = (25, time.monotonic() - 31 * 60)
+    app._check_low_battery([device])
+    assert len(window.pending) == 2
+
+
+def test_charging_resets_the_reminder():
+    """A device that was charged is warned again on the next drop."""
+    from batterytray.app import Device
+
+    app, window = _low_battery_app()
+    app._check_low_battery([Device("Razer", 25)])
+    app._check_low_battery([Device("Razer", 90)])
+    app._check_low_battery([Device("Razer", 25)])
+    assert len(window.pending) == 2
+
+
 def test_the_report_names_every_driver():
     """The report has to say what every driver answered.
 
