@@ -472,13 +472,26 @@ def _replace_script(target: Path, source: Path, backup: Path,
         ":restore\r\n"
         f'move /y "{backup}" "{target}" > nul 2>nul\r\n'
         ":done\r\n"
+        # The folder itself is left for the new copy to sweep up: a
+        # running batch file cannot remove the folder it is read from.
         "del \"%~f0\"\r\n"
-        # The folder cannot be removed from inside itself.
-        "cd /d \"%TEMP%\"\r\n"
-        "rmdir \"%~dp0\" 2>nul\r\n"
         "exit /b 0\r\n",
         encoding="mbcs", errors="replace", newline="")
     return script
+
+
+def remove_helper_folder() -> None:
+    """Removes what an earlier update left in the temporary folder.
+
+    The helper cannot delete the folder it is read from, so the copy that
+    it started does it: by the time the program runs, nothing needs the
+    folder any more.
+    """
+    folder = Path(tempfile.gettempdir()) / "batterytray-update"
+    try:
+        shutil.rmtree(folder)
+    except OSError:
+        pass
 
 
 def _folder_can_be_written(folder: Path) -> bool:

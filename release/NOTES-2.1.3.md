@@ -11,9 +11,6 @@ C:\Users\<你>\AppData\Local\Temp\batterytray-update>
 PyInstaller 留下的那几个环境变量、直接启动新版本：整个过程在后台跑，屏幕上什么
 都不出现。
 
-顺手让替换脚本在结束前切到临时目录，再删掉自己所在的那个 `batterytray-update`
-文件夹，不留空目录。
-
 ## 更新说明
 
 - 从 2.1.3 起，以后的更新不会再出现这个窗口。

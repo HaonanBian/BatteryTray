@@ -831,6 +831,11 @@ class TrayApp:
         if guard is None:
             return
 
+        # An update leaves its helper behind in the temporary folder; the
+        # helper cannot remove the folder it is read from, so the copy it
+        # started does that on the way in.
+        update.remove_helper_folder()
+
         # The window owns the tkinter main loop, so it has to run on the main
         # thread. The tray icon runs detached in its own thread.
         from .window import BatteryWindow

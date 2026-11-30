@@ -4810,22 +4810,22 @@ def test_the_update_drops_the_unpacked_folder_of_the_running_copy():
     assert text.index('set "_MEIPASS="') < text.index('start ""')
 
 
-def test_the_helper_removes_its_own_folder():
-    """The helper leaves no empty folder behind."""
-    from pathlib import Path
+def test_the_new_copy_sweeps_up_the_helper_folder(tmp_path, monkeypatch):
+    """The folder the helper was read from is removed by the new copy."""
+    import tempfile as tempfile_module
 
-    target = Path("C:/app/BatteryTray.exe")
-    source = Path("C:/app/BatteryTray.exe.new")
-    backup = Path("C:/app/BatteryTray.exe.old")
-    script = update._replace_script(target, source, backup, 4321)
-    try:
-        text = script.read_text(encoding="mbcs", errors="replace")
-    finally:
-        script.unlink(missing_ok=True)
-    # The folder cannot be removed from inside itself.
-    leave = text.index('cd /d "%TEMP%"')
-    remove = text.index('rmdir "%~dp0"')
-    assert leave < remove
+    from batterytray import update
+
+    helper = tmp_path / "batterytray-update"
+    helper.mkdir()
+    (helper / "replace.bat").write_text("@echo off\r\n", encoding="mbcs")
+    monkeypatch.setattr(tempfile_module, "gettempdir", lambda: str(tmp_path))
+
+    update.remove_helper_folder()
+    assert not helper.exists()
+
+    # A missing folder is not an error: most starts have nothing to sweep.
+    update.remove_helper_folder()
 
 
 def test_the_update_helper_does_not_hand_them_on_to_the_launcher(
