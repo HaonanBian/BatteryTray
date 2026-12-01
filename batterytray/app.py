@@ -125,6 +125,19 @@ def _base_name(name: str) -> str:
     return text
 
 
+def _drop_hidden(devices: list[Device], config: Config) -> list[Device]:
+    """Leaves out the devices the user asked not to see.
+
+    A device that is not reachable is the obvious case. A device that is
+    there but has no level to report is left out as well: a controller on
+    a cable has no battery at all, and a card that can only say "--" is
+    noise in a list of battery levels.
+    """
+    if not config.hide_disconnected:
+        return devices
+    return [d for d in devices if d.connected and d.percent is not None]
+
+
 def collect_devices(config: Config) -> tuple[list[Device], list[str]]:
     """Polls every driver and returns the devices that answered.
 
@@ -179,10 +192,7 @@ def collect_devices(config: Config) -> tuple[list[Device], list[str]]:
         # settings window.
         allowed = config.kinds
         devices = [d for d in devices if d.kind in allowed]
-    if config.hide_disconnected:
-        # The tray already leaves the unreachable devices out, so dropping
-        # them here only affects the device list.
-        devices = [d for d in devices if d.connected]
+    devices = _drop_hidden(devices, config)
     # The custom name is applied last, so the lookup always uses the name the
     # device reported.
     for device in devices:

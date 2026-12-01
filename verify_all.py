@@ -1487,7 +1487,7 @@ def test_the_disconnected_setting_survives_a_config_roundtrip(tmp_path,
 
 def test_the_disconnected_devices_can_be_hidden():
     """The filter leaves out the devices that are not reachable."""
-    from batterytray.app import Device, KIND_HEADSET, KIND_MOUSE
+    from batterytray.app import Device, KIND_HEADSET, KIND_MOUSE, _drop_hidden
 
     config = Config()
     config.hide_disconnected = True
@@ -1499,9 +1499,43 @@ def test_the_disconnected_devices_can_be_hidden():
         Device(name="蓝牙耳机", percent=50, kind=KIND_HEADSET),
     ]
 
-    # The filter runs on the device list of the app.
-    hidden = [d for d in devices if d.connected]
+    hidden = _drop_hidden(devices, config)
     assert [d.name for d in hidden] == ["雷蛇 Viper", "蓝牙耳机"]
+
+
+def test_hiding_also_drops_a_device_that_has_no_level():
+    """A controller on a cable is there but has nothing to report.
+
+    Such a card can only say "--", so the setting leaves it out along with
+    the devices that are really gone. This is what the user sees when a
+    gamepad is plugged in and the list still shows it.
+    """
+    from batterytray.app import Device, KIND_CONTROLLER, _drop_hidden
+
+    config = Config()
+    config.hide_disconnected = True
+
+    devices = [
+        Device(name="Xbox Wireless Controller", percent=100,
+               kind=KIND_CONTROLLER, connection="蓝牙连接"),
+        Device(name="Xbox 手柄 1", percent=None, kind=KIND_CONTROLLER,
+               connection="蓝牙连接"),
+    ]
+
+    assert [d.name for d in _drop_hidden(devices, config)] == [
+        "Xbox Wireless Controller"]
+
+
+def test_the_setting_off_keeps_a_device_without_a_level():
+    """Without the setting nothing is dropped."""
+    from batterytray.app import Device, KIND_CONTROLLER, _drop_hidden
+
+    config = Config()
+    assert config.hide_disconnected is False
+
+    devices = [Device(name="Xbox 手柄 1", percent=None, kind=KIND_CONTROLLER)]
+
+    assert len(_drop_hidden(devices, config)) == 1
 
 
 def test_the_class_of_device_tells_a_mouse_from_a_gamepad():
@@ -2370,6 +2404,23 @@ def test_the_wh_720n_is_not_reported_as_a_full_battery():
             assert device.percent is None, device
 
 
+def _only_bluetooth(monkeypatch, readings):
+    """Lets only the Bluetooth driver answer.
+
+    The other drivers talk to whatever is plugged into the machine, so a
+    test that counts the devices has to silence them. The controller is
+    one of them: XInput answers for a gamepad on a cable, which changes
+    the count on a machine that has one.
+    """
+    monkeypatch.setattr(razer, "read_devices", lambda: [])
+    monkeypatch.setattr(asusmouse, "read_devices", lambda: [])
+    monkeypatch.setattr(logitech, "read_devices", lambda: [])
+    monkeypatch.setattr(hidvendor, "read_devices", lambda: [])
+    monkeypatch.setattr(vendor2, "read_devices", lambda: [])
+    monkeypatch.setattr(xbox, "read_devices", lambda: [])
+    monkeypatch.setattr(bluetooth, "read_devices", lambda: list(readings))
+
+
 def test_disconnected_devices_do_not_show_a_battery_level(monkeypatch):
     """A disconnected headset must not show its stale battery reading."""
     stale = bluetooth.BluetoothDevice(
@@ -2379,8 +2430,7 @@ def test_disconnected_devices_do_not_show_a_battery_level(monkeypatch):
         kind="headset",
         connected=False,
     )
-    monkeypatch.setattr(bluetooth, "read_devices", lambda: [stale])
-    monkeypatch.setattr(razer, "read_devices", lambda: [])
+    _only_bluetooth(monkeypatch, [stale])
 
     devices, _failures = collect_devices(Config())
 
@@ -2401,8 +2451,7 @@ def test_connected_devices_keep_their_battery_level(monkeypatch):
         kind="mouse",
         connected=True,
     )
-    monkeypatch.setattr(bluetooth, "read_devices", lambda: [live])
-    monkeypatch.setattr(razer, "read_devices", lambda: [])
+    _only_bluetooth(monkeypatch, [live])
 
     devices, _failures = collect_devices(Config())
 
@@ -2426,6 +2475,9 @@ def test_a_failing_driver_does_not_hide_the_other_devices(monkeypatch):
     monkeypatch.setattr(logitech, "read_devices", broken)
     monkeypatch.setattr(asusmouse, "read_devices", broken)
     monkeypatch.setattr(vendor2, "read_devices", broken)
+    # The controller driver answers for whatever is plugged in, which
+    # would make the count depend on the machine.
+    monkeypatch.setattr(xbox, "read_devices", lambda: [])
 
     live = bluetooth.BluetoothDevice(
         name="Xbox Wireless Controller",
@@ -2793,6 +2845,41 @@ def gui_window():
         window.destroy()
     except Exception:
         pass
+
+
+def test_a_reachable_device_without_a_level_is_not_called_missing(gui_window):
+    """The card says how the device is connected, not that it is gone.
+
+    XInput answers for a controller on a cable but has no level for it,
+    so the card used to show "未连接" for a device that is right there.
+    """
+    from batterytray.app import Device, KIND_CONTROLLER
+    from batterytray.card import DeviceCard
+
+    card = DeviceCard(gui_window, "Segoe UI", 96.0, on_click=lambda *a: None)
+    card.update(Device(name="Xbox 手柄 1", percent=None,
+                       kind=KIND_CONTROLLER, connection="蓝牙连接",
+                       connected=True))
+    card.pack()
+    gui_window.update()
+
+    assert card.status_label.cget("text") == "蓝牙连接"
+
+
+def test_the_quick_panel_row_says_how_a_level_less_device_is_connected(
+        gui_window):
+    """The row of the panel follows the same rule as the card."""
+    from batterytray.app import Device, KIND_CONTROLLER
+    from batterytray.quickpanel import DeviceRow
+
+    row = DeviceRow(gui_window, "Segoe UI", "Segoe UI", 96.0)
+    row.update(Device(name="Xbox 手柄 1", percent=None,
+                      kind=KIND_CONTROLLER, connection="蓝牙连接",
+                      connected=True))
+    row.pack()
+    gui_window.update()
+
+    assert row.state_label.cget("text") == "蓝牙连接"
 
 
 def test_window_posts_work_to_the_tkinter_thread(gui_window):

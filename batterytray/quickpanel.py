@@ -222,9 +222,11 @@ class DeviceRow(tk.Frame):
 
         if device.charging:
             text, state_color = "充电中", CHARGING
-        elif not device.connected or device.percent is None:
+        elif not device.connected:
             text, state_color = "未连接", MUTED
         else:
+            # A device without a level is still there; the line says how it
+            # is connected rather than calling it missing.
             text, state_color = device.subtitle, MUTED
         self.state_label.configure(text=text, fg=state_color)
         self._clip_name()

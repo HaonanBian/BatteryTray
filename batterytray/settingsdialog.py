@@ -412,7 +412,9 @@ class SettingsDialog(tk.Toplevel):
         self._check(self._row(card, first=True), "显示所有设备的电量",
                     self.every_var)
         self.disconnected_var = tk.BooleanVar(value=config.hide_disconnected)
-        self._check(self._row(card), "隐藏未连接的设备", self.disconnected_var)
+        self._check(
+            self._row(card), "隐藏未连接和没有电量的设备",
+            self.disconnected_var)
         return block
 
     def _diagnostic_hint(self) -> tk.Frame:

@@ -312,9 +312,13 @@ class DeviceCard(tk.Canvas):
 
         if device.charging:
             text, fg = "充电中", CHARGING
-        elif not self._connected or device.percent is None:
+        elif not self._connected:
             text, fg = "未连接", FG_MUTED
         else:
+            # A device that is reachable but has no level to report (a
+            # controller on a cable, a headset that hides its battery) is
+            # still connected, so the line says how it is connected
+            # instead of claiming it is not there.
             text, fg = device.subtitle, FG_DIM
         self.status_label.configure(text=text, fg=fg)
 
