@@ -618,6 +618,103 @@ def test_the_omni_receiver_uses_the_third_collection():
     assert not asusmouse._is_control_interface(keyboard_channel)
 
 
+def test_the_2ghz_receiver_offers_both_collections():
+    """The 2.4 GHz receiver answers on one collection or the other.
+
+    The firmware of the receiver does not agree on one answer: some
+    versions carry the command channel on ``MI_00`` with the report id
+    ``0x00``, others multiplex it onto ``MI_02&Col03`` with the report
+    id ``0x03``. A driver that picks one of them shows no battery at all
+    on the machines of the other kind.
+    """
+    base = {
+        "vendor_id": asusmouse.ASUS_VID,
+        "product_id": asusmouse.PRODUCT_WIRELESS,
+        "usage_page": asusmouse.USAGE_PAGE_VENDOR,
+        "usage": 1,
+    }
+
+    plain = dict(base, path="\\\\?\\HID#VID_0B05&PID_1A68&MI_00#7&1")
+    assert asusmouse._is_control_interface(plain)
+    assert asusmouse._report_id_for(asusmouse.PRODUCT_WIRELESS, "mi_00") == 0x00
+    assert asusmouse._packet_size_for(
+        asusmouse.PRODUCT_WIRELESS, "mi_00") == asusmouse.PACKET_SIZE
+
+    multiplexed = dict(
+        base, usage_page=0xFFC1,
+        path="\\\\?\\HID#VID_0B05&PID_1A68&MI_02&Col03#7&1")
+    assert asusmouse._is_control_interface(multiplexed)
+    assert asusmouse._report_id_for(
+        asusmouse.PRODUCT_WIRELESS, "mi_02&col03") == 0x03
+    assert asusmouse._packet_size_for(
+        asusmouse.PRODUCT_WIRELESS, "mi_02&col03") == asusmouse.OMNI_PACKET_SIZE
+
+    # The mouse reports and the other collections are not control channels.
+    mouse_reports = dict(base, usage_page=0x0001, usage=0x0002,
+                         path="\\\\?\\HID#VID_0B05&PID_1A68&MI_01#7&1")
+    assert not asusmouse._is_control_interface(mouse_reports)
+    vendor_buttons = dict(base, usage=0x0006,
+                           path="\\\\?\\HID#VID_0B05&PID_1A68&MI_02&Col04#7&1")
+    assert not asusmouse._is_control_interface(vendor_buttons)
+
+
+def test_the_2ghz_mouse_is_tried_on_the_next_collection(monkeypatch):
+    """A collection that does not answer must not end the search.
+
+    The 2.4 GHz receiver exposes both collections, and only one of them
+    carries the commands. When the first one stays silent, the second
+    one has to be tried, or the mouse shows no battery.
+    """
+    plain = {
+        "vendor_id": asusmouse.ASUS_VID,
+        "product_id": asusmouse.PRODUCT_WIRELESS,
+        "product_string": "ROG KERIS WIRELESS AIMPOINT",
+        "path": b"\\\\?\\hid#vid_0b05&pid_1a68&mi_00#7&2b0e9a1&0&0000",
+        "usage_page": asusmouse.USAGE_PAGE_VENDOR,
+        "usage": 1,
+    }
+    multiplexed = dict(
+        plain,
+        usage_page=0xFFC1,
+        path=b"\\\\?\\hid#vid_0b05&pid_1a68&mi_02&col03#7&2b0e9a1&0&0003",
+    )
+    tried = []
+
+    class FakeController:
+        """Stands in for the real controller."""
+
+        def __init__(self, given, product_id, name, report_id=None):
+            tried.append(given)
+            self.name = name
+            self.silent = b"mi_00" in given
+
+        def get_battery(self):
+            if self.silent:
+                raise asusmouse.AsusMouseError("读取电量失败：鼠标没有响应")
+            return 72, False
+
+        def get_polling_rate(self):
+            return 1000
+
+        def get_dpi_stages(self):
+            return []
+
+        def close(self):
+            pass
+
+    # The real filter, so that the collections of the receiver are the
+    # ones the driver really offers.
+    monkeypatch.setattr(
+        asusmouse.hidsupport, "enumerate_interfaces",
+        lambda vendor_id=None: [plain, multiplexed])
+    monkeypatch.setattr(asusmouse, "AsusMouseController", FakeController)
+
+    found = asusmouse.read_devices()
+
+    assert len(tried) == 2, "the second collection has to be tried"
+    assert found and found[0].percent == 72
+
+
 def test_the_asus_transport_skips_events_until_the_answer():
     """A queued button event must not be mistaken for the battery answer."""
     class FakeHandle:

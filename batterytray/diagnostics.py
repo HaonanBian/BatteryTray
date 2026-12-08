@@ -34,9 +34,19 @@ DRIVERS = (
 )
 
 
-def _section(title: str) -> list[str]:
-    """The heading of a part of the report."""
-    return ["", "=" * 60, title, "=" * 60]
+def _section(number: str, title: str, purpose: str) -> list[str]:
+    """The heading of a part of the report.
+
+    Every part says what it is for, so that a reader who did not write
+    the program can tell what a line means without guessing.
+
+    The rule of ``=`` around the heading is what :func:`_shorten` of the
+    dialog cuts the report into its parts with, so it has to stay.
+    """
+    return ["", "=" * 60,
+            f"{number}. {title}",
+            f"   用途: {purpose}",
+            "=" * 60]
 
 
 def _driver_lines() -> list[str]:
@@ -113,14 +123,23 @@ def _asus_lines() -> list[str]:
     is paired over 2.4 GHz stays on the bus while the mouse is off, or
     while it is still connected over Bluetooth, so the reason for every
     interface has to be written down: it is the only clue.
+
+    The report id and the length of the packet belong to the collection
+    and not to the product id, so they are shown as well: a mouse that
+    does not answer is often a mouse that was asked in the wrong shape.
     """
     lines: list[str] = []
     interfaces = asusmouse._candidate_interfaces()
     lines.append(f"  ASUS 控制接口数: {len(interfaces)}")
     for device in interfaces:
-        lines.append(f"      0x{device.get('product_id', 0):04X} "
+        path_text = _collection_text(device.get("path", ""))
+        product_id = device.get("product_id", 0)
+        report_id = asusmouse._report_id_for(product_id, path_text.lower())
+        packet = asusmouse._packet_size_for(product_id, path_text.lower())
+        lines.append(f"      0x{product_id:04X} "
                      f"{device.get('product_string')!r} "
-                     f"接口={_collection_text(device.get('path', ''))}")
+                     f"接口={path_text or 'MI_00'} "
+                     f"报告id=0x{report_id:02X} 包长={packet}")
     attempts = asusmouse.last_attempts()
     if attempts:
         lines.append("  驱动器这次读到的结果:")
@@ -187,7 +206,13 @@ def _bluetooth_lines() -> list[str]:
 
 
 def _result_lines() -> list[str]:
-    """Shows what the app finally puts on the screen."""
+    """Shows what the app finally puts on the screen.
+
+    A device whose level is ``None`` was not read badly: it was read and
+    then thrown away because it was judged to be disconnected. The level
+    that was read is shown next to the one that is displayed, so that
+    the two can be told apart at a glance.
+    """
     from .app import collect_devices
 
     lines: list[str] = []
@@ -200,9 +225,24 @@ def _result_lines() -> list[str]:
 
     if not devices:
         lines.append("  没有设备。")
+
+    # The levels the Bluetooth stack really read, so that a device that
+    # was read but hidden can be recognised.
+    read_levels: dict[str, int] = {}
+    try:
+        for device in bluetooth.read_devices():
+            read_levels[device.name] = device.percent
+    except Exception:
+        pass
+
     for device in devices:
-        lines.append(f"  {device.name}  电量={device.percent} "
-                     f"连接={device.connected} 类型={device.kind}")
+        shown = device.percent
+        read = read_levels.get(device.name)
+        note = ""
+        if shown is None and read is not None:
+            note = f"  （蓝牙栈读到了 {read}%，但被判为未连接而隐藏）"
+        lines.append(f"  {device.name}  电量={shown} "
+                     f"连接={device.connected} 类型={device.kind}{note}")
     if failures:
         lines.append("")
         lines.append("  失败的驱动:")
@@ -239,17 +279,27 @@ def build_report() -> str:
     """Builds the whole report as one piece of text."""
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     lines: list[str] = [f"BatteryTray 诊断报告  {stamp}"]
-    lines += _section("0. 这台机器")
+    lines += _section("0", "这台机器",
+                      "程序和系统的版本。版本对不上时，后面的结果没有可比性。")
     lines += _system_lines()
-    lines += _section("1. 每个驱动读到了什么")
+    lines += _section("1", "每个驱动读到了什么",
+                      "每个驱动单独问一次。这是判断问题出在哪个协议上的地方。")
     lines += _driver_lines()
-    lines += _section("2. HID 子系统")
+    lines += _section("2", "HID 子系统",
+                      "列出机器上的所有 HID 接口。厂商号、产品号、usage 页和 "
+                      "collection 一起决定了用哪个协议去读。")
     lines += _hid_lines()
-    lines += _section("3. ASUS 鼠标控制接口")
+    lines += _section("3", "ASUS 鼠标控制接口",
+                      "ASUS 鼠标走哪条 collection 才能读到电量，以及每次尝试的"
+                      "结果。2.4G 接收器上的固件不统一，所以两个候选都试。")
     lines += _asus_lines()
-    lines += _section("4. 蓝牙栈")
+    lines += _section("4", "蓝牙栈",
+                      "蓝牙设备节点、电量上报时间和各个时间戳。电量被清空的"
+                      "原因就在这里。")
     lines += _bluetooth_lines()
-    lines += _section("5. 应用最终显示的设备")
+    lines += _section("5", "应用最终显示的设备",
+                      "应用最后真正显示的内容。电量是 None 说明上一层判定"
+                      "设备没连上，于是电量被丢掉了。")
     lines += _result_lines()
     lines.append("")
     return "\n".join(lines)

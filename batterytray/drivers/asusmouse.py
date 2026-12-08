@@ -62,12 +62,21 @@ def _note(text: str) -> None:
 
 
 def _interface_label(dev: dict) -> str:
-    """A short name of one control interface for the report."""
+    """A short name of one control interface for the report.
+
+    The collection is part of the name, because ``MI_02`` and
+    ``MI_02&Col03`` are different channels: only one of them carries the
+    commands, and the report has to say which one was tried.
+    """
     path = _path_text(dev.get("path", ""))
     where = ""
     at = path.find("mi_")
     if at >= 0:
-        where = path[at:at + 5].upper()
+        end = path.find("#", at)
+        chunk = path[at:end if end > 0 else at + 12]
+        # Keep the collection: "mi_02&col03" is one name.
+        chunk = chunk.split("#")[0].rstrip("\\")
+        where = chunk.upper()
     return f"{where or '接口'} 0x{dev.get('product_id', 0):04X}"
 
 ASUS_VID = 0x0B05
@@ -294,12 +303,19 @@ class AsusMouseController:
     packet_size = PACKET_SIZE
 
     def __init__(self, path: bytes | str, product_id: int, name: str,
-                 report_id: int = 0x00):
+                 report_id: int | None = None):
         self.path = path
         self.product_id = product_id
         self.name = name
+        # The report id and the length of the packet depend on the
+        # collection, not on the product id: the product id of a mouse is
+        # the same for several connections and only the collection tells
+        # them apart. A caller that knows better may say so.
+        path_text = _path_text(path)
+        if report_id is None:
+            report_id = _report_id_for(product_id, path_text)
         self.report_id = report_id
-        self.packet_size = _packet_size_for(product_id)
+        self.packet_size = _packet_size_for(product_id, path_text)
         self._handle: hid.device | None = None
         try:
             handle = hid.device()
@@ -356,19 +372,27 @@ class AsusMouseController:
             if not answer:
                 continue
             data = bytes(answer)
-            if len(data) < 4:
+            if len(data) < 3:
                 continue
             # The mouse answers with the report id, the command family and
             # the sub command. An error is answered with FF AA instead.
             if data[1] == 0xFF and data[2] == 0xAA:
                 raise AsusMouseError(f"{label}失败：这个固件不支持该命令")
-            if data[1] == 0 and data[2] == 0 and data[3] == 0:
-                # The mouse is asleep; it acknowledges with an empty report.
+            if data[1] == 0 and data[2] == 0 and (
+                    len(data) < 4 or data[3] == 0):
+                # The mouse is asleep or the receiver has no mouse behind
+                # it. It acknowledges with an empty report.
                 empty = True
                 continue
-            if (data[0] != self.report_id or data[1] != packet[1]
-                    or data[2] != packet[2]):
+            # The report id is not always the one that was sent: some
+            # firmwares answer on the collection without repeating it, so
+            # the command family and the sub command decide, and the
+            # report id is only checked when it is present.
+            if data[1] != packet[1] or data[2] != packet[2]:
                 # A button/profile event or an answer to an older command.
+                continue
+            if data[0] != self.report_id and data[0] not in (0x00, 0x03):
+                # A report of a different collection.
                 continue
             return data
 
@@ -688,33 +712,42 @@ def _path_text(path: bytes | str) -> str:
 
 
 def _is_control_interface(dev: dict) -> bool:
-    """Whether an ASUS HID interface is the one that carries commands.
+    """Whether an ASUS HID interface may carry the commands.
 
-    The direct connection exposes the control collection as ``MI_00``;
-    the Omni receiver multiplexes it on ``MI_02&Col03``. Filtering only by
-    the vendor usage page is fragile because some ASUS keyboards use a
-    vendor page too, so the known mouse product ids are checked first.
+    Which collection carries them depends on the connection, and the
+    firmware does not agree on one answer:
+
+    - the direct connection uses the vendor collection ``MI_00``
+    - the ROG Omni receiver multiplexes it on ``MI_02&Col03``
+    - the 2.4 GHz receiver answers on ``MI_00`` with some firmware and on
+      ``MI_02&Col03`` with others
+
+    A hard coded choice makes the mouse look like it has no battery at
+    all, so every collection that could carry the commands is offered and
+    the one that answers is used. The product id of a known mouse is
+    checked first, because some ASUS keyboards use a vendor page too.
     """
     product_id = dev.get("product_id")
     if product_id not in ASUS_DEVICES:
         return False
 
     path = _path_text(dev.get("path", ""))
-    if product_id == PRODUCT_OMNI_RECEIVER:
-        if "mi_02&col03" in path:
+    # The vendor collection of the control channel. The plain collection
+    # and the multiplexed one of the receivers both carry it.
+    if dev.get("usage_page") == USAGE_PAGE_VENDOR and dev.get("usage") == 1:
+        if "mi_00" in path or "mi_02&col03" in path:
             return True
-    elif "mi_00" in path:
+
+    # The multiplexed collection of the receivers sometimes uses its own
+    # vendor page instead of the one of the direct connection.
+    if "mi_02&col03" in path and dev.get("usage") == 1:
         return True
 
     # A HID path with a collection belongs to a known mouse, but not to
     # the control channel; do not fall back to the usage page for those.
     if "mi_" in path or "&col" in path:
         return False
-
-    # Older firmware and the wired variants keep the collection on the
-    # vendor page; this fallback still finds those.
-    return (dev.get("usage_page") == USAGE_PAGE_VENDOR
-            and dev.get("usage") == 1)
+    return False
 
 
 def _candidate_interfaces() -> list[dict]:
@@ -729,10 +762,16 @@ def _candidate_interfaces() -> list[dict]:
 
     def rank(dev: dict) -> tuple[int, int, int]:
         path = _path_text(dev.get("path", ""))
-        if dev.get("product_id") == PRODUCT_OMNI_RECEIVER:
-            preferred = 0 if "mi_02&col03" in path else 1
+        # The plain vendor collection is the one the direct connection and
+        # most 2.4 GHz firmwares use, so it comes first. The multiplexed
+        # collection of the receivers comes second and is tried when the
+        # first one does not answer.
+        if "mi_00" in path:
+            preferred = 0
+        elif "mi_02&col03" in path:
+            preferred = 1
         else:
-            preferred = 0 if "mi_00" in path else 1
+            preferred = 2
         return (preferred, dev.get("interface_number", 0),
                 dev.get("product_id", 0))
 
@@ -740,25 +779,37 @@ def _candidate_interfaces() -> list[dict]:
     return candidates
 
 
-def _report_id_for(product_id: int) -> int:
-    """The report id depends on the connection.
+def _report_id_for(product_id: int, path: str = "") -> int:
+    """The report id the packets start with.
 
-    Behind the ROG Omni receiver the packets start with ``0x03``, a
-    direct cable connection uses ``0x00``.
+    The direct connection and the 2.4 GHz receiver use ``0x00``; the ROG
+    Omni receiver multiplexes the control channel onto a collection that
+    carries its own report id ``0x03``. The path decides, because the
+    product id of a mouse is the same for several connections and only
+    the collection tells them apart.
     """
-    return 0x03 if product_id == PRODUCT_OMNI_RECEIVER else 0x00
+    if product_id == PRODUCT_OMNI_RECEIVER:
+        return 0x03
+    if "mi_02&col03" in path:
+        # The multiplexed collection of a receiver. The direct connection
+        # never uses it, but a 2.4 GHz receiver with a newer firmware does.
+        return 0x03
+    return 0x00
 
 
-def _packet_size_for(product_id: int) -> int:
+def _packet_size_for(product_id: int, path: str = "") -> int:
     """The HID report size of the control interface.
 
     The direct interface accepts a 64-byte report and carries the report
-    id in front of it (65 bytes in total). The Omni receiver's report is
-    64 bytes including the id. Both values come from g-helper, which is
-    tested against the real devices.
+    id in front of it (65 bytes in total). The receiver's multiplexed
+    collection carries the id inside the 64 bytes. Both values come from
+    g-helper, which is tested against the real devices.
     """
-    return OMNI_PACKET_SIZE if product_id == PRODUCT_OMNI_RECEIVER \
-        else PACKET_SIZE
+    if product_id == PRODUCT_OMNI_RECEIVER:
+        return OMNI_PACKET_SIZE
+    if "mi_02&col03" in path:
+        return OMNI_PACKET_SIZE
+    return PACKET_SIZE
 
 
 def _device_name(product_id: int, product_string: str) -> str:
@@ -815,7 +866,8 @@ def read_devices() -> list[AsusDevice]:
         # The path is kept as the system gave it: the HID library wants
         # bytes, and only the readable copy is decoded.
         raw_path = dev.get("path", b"")
-        key = (product_id, _path_text(raw_path))
+        path_text = _path_text(raw_path)
+        key = (product_id, path_text)
         if key in seen:
             continue
         seen.add(key)
@@ -824,8 +876,7 @@ def read_devices() -> list[AsusDevice]:
         try:
             controller = AsusMouseController(
                 raw_path, product_id,
-                _device_name(product_id, dev.get("product_string") or ""),
-                _report_id_for(product_id))
+                _device_name(product_id, dev.get("product_string") or ""))
         except AsusMouseError as error:
             _note(f"{label}: 打不开（{error}）")
             continue
@@ -836,7 +887,16 @@ def read_devices() -> list[AsusDevice]:
         try:
             try:
                 percent, charging = controller.get_battery()
+            except AsusMouseAsleep:
+                # The mouse is switched off or asleep. It answers with an
+                # empty report instead of a level, which is not a failure
+                # of the protocol but a device that is not awake.
+                _note(f"{label}: 鼠标在睡觉，没有电量")
+                continue
             except AsusMouseError as error:
+                # The interface did not answer at all. This is what a
+                # collection that does not carry the commands looks like,
+                # so the next candidate is tried.
                 _note(f"{label}: 读不到电量（{error}）")
                 continue
             if percent <= 0:
@@ -892,8 +952,7 @@ def open_mouse(product_id: int | None = None) -> AsusMouseController | None:
         try:
             controller = AsusMouseController(
                 dev.get("path", b""), pid,
-                _device_name(pid, dev.get("product_string") or ""),
-                _report_id_for(pid))
+                _device_name(pid, dev.get("product_string") or ""))
         except AsusMouseError as exc:
             errors.append(f"PID 0x{pid:04X}: {exc}")
             continue
