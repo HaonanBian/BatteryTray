@@ -28,6 +28,8 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as wt
 import datetime
+import threading
+import time
 from dataclasses import dataclass
 
 setupapi = ctypes.WinDLL("setupapi", use_last_error=True)
@@ -344,6 +346,32 @@ def _radio_connected_addresses() -> dict[int, tuple[bool, str]]:
     return result
 
 
+# The radio answer does not change between polls, and asking it walks every
+# remembered device. It is kept briefly; a manual refresh is not delayed by
+# more than this either, because the connection flags on the device nodes in
+# ``read_devices`` still decide when the radio has nothing to say.
+_RADIO_CACHE_SECONDS = 45
+_radio_cache: tuple[float, dict[int, tuple[bool, str]]] = (0.0, {})
+_radio_cache_lock = threading.Lock()
+
+
+def _cached_radio_connected_addresses() -> dict[int, tuple[bool, str]]:
+    """The radio answer, reused while it is fresh enough to be current."""
+    global _radio_cache
+    now = time.monotonic()
+    with _radio_cache_lock:
+        stamp, cached = _radio_cache
+        if cached and now - stamp < _RADIO_CACHE_SECONDS:
+            return dict(cached)
+    fresh = _radio_connected_addresses()
+    if fresh:
+        with _radio_cache_lock:
+            _radio_cache = (time.monotonic(), dict(fresh))
+        return dict(fresh)
+    with _radio_cache_lock:
+        return dict(_radio_cache[1])
+
+
 @dataclass(frozen=True)
 class BluetoothDevice:
     """A device that reported a battery level through the Bluetooth stack."""
@@ -655,8 +683,10 @@ def read_devices() -> list[BluetoothDevice]:
     # often does not say either.
     registry = _read_registry_devices()
     # The radio says which devices are on the air right now. It is asked
-    # once, because the answer is the same for every device node.
-    radio = _radio_connected_addresses()
+    # once, because the answer is the same for every device node. It does
+    # not change between two polls a minute apart, so the answer is kept
+    # for a short while instead of being asked of the radio every poll.
+    radio = _cached_radio_connected_addresses()
     found: dict[str, BluetoothDevice] = {}
     try:
         index = 0

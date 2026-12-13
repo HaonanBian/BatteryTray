@@ -17,12 +17,38 @@ would be lost. The counter lets the app report it.
 
 from __future__ import annotations
 
+import threading
+
 import hid
 
 
 # How many times the HID subsystem refused to answer since the app started.
 _failure_count = 0
 _last_error = ""
+
+# One enumeration per poll cycle. A single poll asks every driver in turn,
+# and each of them used to enumerate all HID interfaces on its own, so the
+# same native call ran half a dozen times per minute. While a cycle is open
+# (see :func:`begin_cycle`) the answer is reused; outside a cycle nothing is
+# cached, so a one-off question (mouse settings, a diagnostic report) still
+# sees the devices as they are right now. The cache lives on the thread that
+# opened the cycle, because the poll loop and the diagnostic report run on
+# different threads.
+_cycle = threading.local()
+
+
+def begin_cycle() -> None:
+    """Starts a poll cycle whose enumeration may be shared by all drivers."""
+    _cycle.cache = {}
+    _cycle.depth = getattr(_cycle, "depth", 0) + 1
+
+
+def end_cycle() -> None:
+    """Ends the innermost poll cycle and drops its cached enumeration."""
+    depth = getattr(_cycle, "depth", 0) - 1
+    _cycle.depth = max(0, depth)
+    if depth <= 0:
+        _cycle.cache = None
 
 
 def enumerate_interfaces(vendor_id: int | None = None) -> list[dict]:
@@ -32,6 +58,19 @@ def enumerate_interfaces(vendor_id: int | None = None) -> list[dict]:
     caller then simply finds no device, which is the same outcome as a
     machine that has no HID device attached.
     """
+    cache = getattr(_cycle, "cache", None)
+    if cache is not None and vendor_id in cache:
+        # A copy per caller, so nobody can trim the shared list in place.
+        return [dict(entry) for entry in cache[vendor_id]]
+    found = _enumerate(vendor_id)
+    if cache is not None:
+        cache[vendor_id] = found
+        return [dict(entry) for entry in found]
+    return found
+
+
+def _enumerate(vendor_id: int | None = None) -> list[dict]:
+    """Asks the HID subsystem, turning a refusal into an empty list."""
     global _failure_count, _last_error
     try:
         if vendor_id is None:

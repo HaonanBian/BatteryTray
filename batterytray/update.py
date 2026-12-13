@@ -103,6 +103,9 @@ class Release:
     # running copy of the app.
     program_name: str = ""
     program_url: str = ""
+    # The size of the file the update installs, in bytes. Zero when GitHub
+    # did not say.
+    asset_size: int = 0
 
     @property
     def download_url(self) -> str:
@@ -113,6 +116,11 @@ class Release:
     def update_url(self) -> str:
         """The file the automatic update installs."""
         return self.program_url or self.asset_url
+
+    @property
+    def size_text(self) -> str:
+        """The size of the download as one short line."""
+        return size_text(self.asset_size)
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -148,11 +156,38 @@ def _find_asset(assets: list[dict], marker: str) -> tuple[str, str]:
     installer carries ``Setup``, the single file copy carries ``.exe``
     and the portable archive carries ``portable``.
     """
+    name, url, _size = _find_asset_entry(assets, marker)
+    return name, url
+
+
+def _find_asset_entry(assets: list[dict], marker: str) -> tuple[str, str, int]:
+    """The name, the address and the size of the file with the marker."""
     for asset in assets:
         name = str(asset.get("name", ""))
         if marker.lower() in name.lower():
-            return name, str(asset.get("browser_download_url", ""))
-    return "", ""
+            return name, str(asset.get("browser_download_url", "")), _size_of(asset)
+    return "", "", 0
+
+
+def _size_of(asset: dict) -> int:
+    """The size of a release file in bytes, or zero when it is unknown."""
+    try:
+        return max(0, int(asset.get("size") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def size_text(size: int) -> str:
+    """A size in bytes as the short form shown in the update window."""
+    if not size:
+        return ""
+    megabytes = size / (1024 * 1024)
+    if megabytes >= 1:
+        return f"{megabytes:.1f} MB"
+    kilobytes = size / 1024
+    if kilobytes >= 1:
+        return f"{kilobytes:.0f} KB"
+    return f"{size} B"
 
 
 def _find_program(assets: list[dict]) -> tuple[str, str]:
@@ -172,6 +207,18 @@ def _find_program(assets: list[dict]) -> tuple[str, str]:
     return "", ""
 
 
+def _find_program_entry(assets: list[dict]) -> tuple[str, str, int]:
+    """The name, the address and the size of the single file copy."""
+    for asset in assets:
+        name = str(asset.get("name", ""))
+        if not name.lower().endswith(".exe"):
+            continue
+        if "setup" in name.lower() or "installer" in name.lower():
+            continue
+        return name, str(asset.get("browser_download_url", "")), _size_of(asset)
+    return "", "", 0
+
+
 def _pick_asset(assets: list[dict]) -> tuple[str, str]:
     """Chooses the file that should be downloaded.
 
@@ -179,18 +226,24 @@ def _pick_asset(assets: list[dict]) -> tuple[str, str]:
     without going through the installation wizard. The portable archive
     comes next and the installer last.
     """
-    name, url = _find_program(assets)
+    name, url, _size = _pick_asset_entry(assets)
+    return name, url
+
+
+def _pick_asset_entry(assets: list[dict]) -> tuple[str, str, int]:
+    """The name, the address and the size of the file the update installs."""
+    name, url, size = _find_program_entry(assets)
     if name:
-        return name, url
+        return name, url, size
     for wanted in ("-portable.zip", ".exe"):
-        name, url = _find_asset(assets, wanted)
+        name, url, size = _find_asset_entry(assets, wanted)
         if name:
-            return name, url
+            return name, url, size
     if assets:
         first = assets[0]
         return (str(first.get("name", "")),
-                str(first.get("browser_download_url", "")))
-    return "", ""
+                str(first.get("browser_download_url", "")), _size_of(first))
+    return "", "", 0
 
 
 def parse_release(payload: dict) -> Release:
@@ -201,7 +254,7 @@ def parse_release(payload: dict) -> Release:
     assets = payload.get("assets")
     if not isinstance(assets, list):
         assets = []
-    asset_name, asset_url = _pick_asset(assets)
+    asset_name, asset_url, asset_size = _pick_asset_entry(assets)
     setup_name, setup_url = _find_asset(assets, "Setup")
     program_name, program_url = _find_program(assets)
     return Release(
@@ -214,6 +267,7 @@ def parse_release(payload: dict) -> Release:
         setup_url=setup_url,
         program_name=program_name,
         program_url=program_url,
+        asset_size=asset_size,
     )
 
 

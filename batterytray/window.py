@@ -554,8 +554,6 @@ class BatteryWindow(tk.Tk):
                                       on_done=on_done, on_error=on_error,
                                       on_retry=on_retry)
 
-        dialog = UpdateDialog(self, self.family, self.dpi, on_install=install)
-
         def found(release):
             """Shows what the check found."""
             if release is None:
@@ -567,6 +565,15 @@ class BatteryWindow(tk.Tk):
             """Says that the check did not work out."""
             dialog.show_failed(reason)
 
+        def check_again():
+            app.check_update_async(on_result=found, on_error=failed)
+
+        def skip(version):
+            if hasattr(app, "skip_update_version"):
+                app.skip_update_version(version)
+
+        dialog = UpdateDialog(self, self.family, self.dpi, on_install=install,
+                              on_check=check_again, on_skip=skip)
         app.check_update_async(on_result=found, on_error=failed)
 
     def _update_scrollbar(self) -> None:

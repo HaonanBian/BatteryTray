@@ -1502,7 +1502,7 @@ def test_config_survives_a_corrupt_file(tmp_path, monkeypatch):
     (tmp_path / "BatteryTray").mkdir()
     (tmp_path / "BatteryTray" / "config.json").write_text("{not json",
                                                            encoding="utf-8")
-    assert Config.load().poll_interval == 60
+    assert Config.load().poll_interval == 180
 
 
 def test_poll_interval_is_clamped():

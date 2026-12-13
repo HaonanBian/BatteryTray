@@ -614,7 +614,7 @@ class SettingsDialog(tk.Toplevel):
         try:
             value = int(self.interval_var.get())
         except (TypeError, ValueError):
-            return 60
+            return 180
         return max(15, min(3600, value))
 
     def _confirm(self) -> None:

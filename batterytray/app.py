@@ -155,6 +155,19 @@ def collect_devices(config: Config) -> tuple[list[Device], list[str]]:
     devices: list[Device] = []
     failures: list[str] = []
 
+    # Every driver lists the HID interfaces again on its own, so one poll
+    # used to enumerate the machine half a dozen times. The enumeration is
+    # shared for the length of this poll (see ``hidsupport``).
+    hidsupport.begin_cycle()
+    try:
+        return _collect_devices_inner(config, devices, failures)
+    finally:
+        hidsupport.end_cycle()
+
+
+def _collect_devices_inner(config: Config, devices: list[Device],
+                           failures: list[str]) -> tuple[list[Device], list[str]]:
+    """The body of :func:`collect_devices`, inside a shared enumeration."""
     for read in (_read_razer, _read_asus, _read_logitech, _read_hidvendor,
                  _read_vendor2, _read_xbox, _read_bluetooth):
         try:
@@ -449,6 +462,21 @@ class TrayApp:
         self._notified: dict[str, tuple[int, float]] = {}
         # When set, the main window is shown as soon as the app starts.
         self.show_window_on_start = False
+        # What the window, the tray icons and ``status.txt`` showed last. A
+        # poll that reads the same values again has nothing to repaint, and
+        # rebuilding every card and tray picture is the expensive part of a
+        # poll, not the reading.
+        self._shown_signature: tuple | None = None
+        self._status_signature: tuple | None = None
+
+    @staticmethod
+    def _signature(devices: list[Device]) -> tuple:
+        """Everything a poll can change on screen, as one comparable value."""
+        return tuple(
+            (device.name, device.percent, device.charging, device.connected,
+             device.kind, device.connection, device.subtitle,
+             tuple(device.detail_rows))
+            for device in devices)
 
     def _poll(self) -> None:
         """Reads the devices and refreshes the icon and the window."""
@@ -457,8 +485,15 @@ class TrayApp:
         with self._lock:
             self.devices = devices
 
-        self._refresh_window(devices)
-        self._write_status(devices, failures)
+        signature = self._signature(devices)
+        if signature != self._shown_signature:
+            self._shown_signature = signature
+            self._refresh_window(devices)
+        status_signature = (signature, tuple(failures))
+        if status_signature != self._status_signature:
+            self._status_signature = status_signature
+            self._write_status(devices, failures)
+        # The repeat reminder is timed, so it runs even on an unchanged poll.
         self._check_low_battery(devices)
 
     def _refresh_window(self, devices: list[Device]) -> None:
@@ -736,10 +771,20 @@ class TrayApp:
                 if on_error is not None:
                     self._post_to_window(on_error, f"检查更新失败：{exc}")
                 return
+            skipped = (getattr(self.config, "skipped_version", "") or "").lstrip("vV")
+            if release is not None and skipped and release.version.lstrip("vV") == skipped:
+                release = None
             if on_result is not None:
                 self._post_to_window(on_result, release)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def skip_update_version(self, version: str) -> None:
+        self.config.skipped_version = (version or "").lstrip("vV")
+        try:
+            self.config.save()
+        except OSError:
+            pass
 
     def _post_to_window(self, func, *args) -> None:
         """Runs a call on the tkinter thread."""
@@ -909,6 +954,8 @@ class TrayApp:
 
         with self._lock:
             self.devices = devices
+        self._shown_signature = self._signature(devices)
+        self._status_signature = (self._shown_signature, ())
 
         window = self._window
         if window is not None:

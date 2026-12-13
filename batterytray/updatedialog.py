@@ -5,14 +5,16 @@ green accent and the rounded cards, with the same pixel sized text. The
 heading carries a round badge with a mark on it, and the window is closed
 by the buttons in the footer.
 
-The panel has three states: it is looking for a new release, it found one,
-or the check failed. When the update runs, the panel turns into a progress
-view that reports how far the download got and restarts the app when it is
-done.
+The panel has four states: it is looking for a new release, it found one,
+the check failed, or the update is running. The notes of the release are
+shown as plain lines rather than as the Markdown the release page carries:
+a reader who is handed a ``##`` or a ``**`` in a small dialog has to decode
+it instead of reading it.
 """
 
 from __future__ import annotations
 
+import re
 import tkinter as tk
 from tkinter import font as tkfont
 import webbrowser
@@ -42,6 +44,39 @@ BADGE_INK = "#20252C"
 
 # The colour of the bar that shows the download.
 PROGRESS_TRACK = "#161B20"
+
+
+def clean_notes(text: str) -> str:
+    """Returns the release notes as plain lines, without Markdown marks.
+
+    A release body is Markdown: headings carry ``##``, lists carry ``-`` and
+    emphasis carries ``**``. Shown as it comes from GitHub, the user reads
+    the punctuation instead of the words. Headings lose their marks, list
+    markers become a bullet, links keep their text, and blank runs collapse
+    to one empty line.
+    """
+    cleaned: list[str] = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if re.fullmatch(r"[-*_]{3,}", line):
+            continue
+        line = re.sub(r"^#{1,6}\s*", "", line)
+        line = re.sub(r"^>\s?", "", line)
+        line = re.sub(r"^\[(?:x|X| )?\]\s*", "", line)
+        line = re.sub(r"^[-*+•]\s+", "· ", line)
+        line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", line)
+        line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
+        line = re.sub(r"<[^>]+>", "", line)
+        line = line.replace("`", "").replace("**", "").replace("__", "")
+        line = re.sub(r"(?<!\w)[*_]([^_*]+)[*_](?!\w)", r"\1", line)
+        line = line.replace("~~", "").strip()
+        if line:
+            cleaned.append(line)
+        elif cleaned and cleaned[-1]:
+            cleaned.append("")
+    while cleaned and not cleaned[-1]:
+        cleaned.pop()
+    return "\n".join(cleaned)
 
 
 def pick_font_family(root: tk.Misc) -> str:
@@ -165,7 +200,7 @@ class UpdateDialog(tk.Toplevel):
     """Shows what the update check found."""
 
     def __init__(self, master: tk.Misc, family: str, dpi: float,
-                 on_install=None):
+                 on_install=None, on_check=None, on_skip=None):
         super().__init__(master)
         self.dpi = dpi
         self.family = family
@@ -174,6 +209,8 @@ class UpdateDialog(tk.Toplevel):
         self.release = None
         # The callback that downloads the release and puts it in place.
         self.on_install = on_install
+        self.on_check = on_check
+        self.on_skip = on_skip
 
         self.title("BatteryTray 检查更新")
         self.configure(bg=BG)
@@ -244,12 +281,18 @@ class UpdateDialog(tk.Toplevel):
                                       font=(self.family, f(11)), anchor="w")
         self.version_label.pack(anchor="w")
 
-        # The notes of the release, when there are any.
-        self.notes = tk.Text(inner, bg=BG_FIELD, fg=FG_DIM, height=6, bd=0,
-                             highlightthickness=1, highlightbackground=BG_BORDER,
-                             highlightcolor=BG_BORDER, font=(self.family, f(9)),
-                             wrap="word", state="disabled", padx=s(12),
-                             pady=s(10), relief="flat")
+        self.size_label = tk.Label(inner, text="", bg=BG_CARD, fg=FG_MUTED,
+                                   font=(self.family, f(9)), anchor="w")
+        self.size_label.pack(anchor="w", pady=(s(3), 0))
+        self.size_label.pack_forget()
+
+        # The notes of the release, as plain lines in the card itself.
+        self.notes = tk.Text(inner, bg=BG_CARD, fg=FG_DIM, height=6, bd=0,
+                             highlightthickness=0,
+                             font=(self.family, f(10)),
+                             wrap="word", state="disabled", padx=0,
+                             pady=0, relief="flat", cursor="arrow",
+                             spacing1=s(2), spacing3=s(3))
         self.notes.pack(fill="both", expand=True, pady=(s(12), 0))
 
         # The bar that shows how far the download got.
@@ -263,17 +306,27 @@ class UpdateDialog(tk.Toplevel):
         self.actions = tk.Frame(inner, bg=BG_CARD)
         self.actions.pack(fill="x", pady=(s(14), 0))
 
-        # The button that starts the update.
+        # The button that starts the update, first on the left.
         self.install_button = GlassButton(
-            self.actions, "立即更新", self.family, self.dpi,
+            self.actions, "下载更新", self.family, self.dpi,
             command=self._install, accent=True, background=BG_CARD)
-        self.install_button.pack(side="right")
+        self.install_button.pack(side="left")
 
-        # The button that opens the page of the release.
+        self.check_button = GlassButton(
+            self.actions, "检查更新", self.family, self.dpi,
+            command=self._check_again, background=BG_CARD)
+        self.check_button.pack(side="left", padx=(s(8), 0))
+
+        self.skip_button = GlassButton(
+            self.actions, "跳过此版本", self.family, self.dpi,
+            command=self._skip, background=BG_CARD)
+        self.skip_button.pack(side="left", padx=(s(8), 0))
+
+        # The button that opens the installer in the browser.
         self.setup_button = GlassButton(
             self.actions, "下载安装包", self.family, self.dpi,
             command=self._download_setup, background=BG_CARD)
-        self.setup_button.pack(side="right", padx=(0, s(8)))
+        self.setup_button.pack(side="right")
 
         # ---- The buttons ----
         tk.Frame(self, bg=BG_DIVIDER, height=1).pack(fill="x", side="bottom")
@@ -281,15 +334,14 @@ class UpdateDialog(tk.Toplevel):
         footer.pack(fill="x", side="bottom")
         footer.pack_propagate(False)
 
-        self.close_button = GlassButton(footer, "关闭", self.family, self.dpi,
+        self.close_button = GlassButton(footer, "稍后", self.family, self.dpi,
                                         command=self._close,
                                         background=BG)
         self.close_button.pack(side="right", padx=(0, s(18)), pady=s(10))
 
-        # The link that opens the release in the browser. It sits in the
-        # footer, on the left, so it does not disturb the buttons.
+        # The link that opens the release in the browser.
         self.link_button = tk.Label(
-            footer, text="在浏览器中查看发行说明", bg=BG, fg=ACCENT,
+            footer, text="发行说明", bg=BG, fg=FG_MUTED,
             font=(self.family, f(9)), cursor="hand2")
         self.link_button.pack(side="left", padx=s(18))
         self.link_button.bind("<Button-1>", lambda _e: self._download())
@@ -346,29 +398,40 @@ class UpdateDialog(tk.Toplevel):
         self.title_label.configure(text="已经是最新版本")
         self.message_label.configure(
             text=f"当前版本 {__version__}，没有找到更新的版本。")
-        self.version_label.configure(text=f"当前版本  {__version__}")
+        self.version_label.configure(text=f"当前版本 {__version__}")
+        self.size_label.pack_forget()
         self._draw_badge(ACCENT, "check")
         self._hide_notes()
-        self._hide_actions()
+        self._hide_actions(keep_check=True)
         self._relayout()
 
     def show_new_version(self, release) -> None:
-        """Shows the release that was found."""
+        """Shows the release that was found, in the plain reference layout."""
         self.release = release
         version = release.version.lstrip("vV")
-        self.title_label.configure(text=f"发现新版本 {version}")
+        self.title_label.configure(text="发现新版本")
         self.message_label.configure(
             text=f"当前版本 {__version__}，可以更新到 {version}。")
-        self.version_label.configure(
-            text=f"当前版本  {__version__}          最新版本  {version}")
+        self.version_label.configure(text=f"发现新版本 {version}")
+        size = release.size_text if hasattr(release, "size_text") else ""
+        detail = f"{__version__} → {version}"
+        if size:
+            detail += f" · 约 {size}"
+        detail += " · 可自动更新" if release.update_url else " · 请到下载页获取"
+        self.size_label.configure(text=detail)
+        self.size_label.pack(anchor="w", pady=(self._s(3), 0))
         self._draw_badge(WARNING, "up")
         self._show_notes(release.notes)
+        self._restore_actions()
         self.actions.pack(fill="x", pady=(self._s(14), 0))
         self.link_button.pack(side="left", padx=self._s(18))
-        self.install_button.set_text("立即更新")
+        self.install_button.set_text("下载更新")
         self.install_button.set_enabled(True)
+        self.check_button.set_enabled(True)
+        self.skip_button.set_enabled(True)
         if release.setup_url:
-            self.setup_button.pack(side="right", padx=(0, self._s(8)))
+            self.setup_button.pack(side="right")
+            self.setup_button.set_enabled(True)
         else:
             self.setup_button.pack_forget()
         self._relayout()
@@ -378,27 +441,57 @@ class UpdateDialog(tk.Toplevel):
         self.title_label.configure(text="检查更新失败")
         self.message_label.configure(text=reason)
         self.version_label.configure(text="")
+        self.size_label.pack_forget()
         self._draw_badge(DANGER, "bang")
         self._hide_notes()
-        self._hide_actions()
+        self._hide_actions(keep_check=True)
         self._relayout()
 
-    def _hide_actions(self) -> None:
+    def _restore_actions(self) -> None:
+        for widget in (self.install_button, self.check_button,
+                       self.skip_button, self.setup_button):
+            widget.pack_forget()
+        self.install_button.pack(side="left")
+        self.check_button.pack(side="left", padx=(self._s(8), 0))
+        self.skip_button.pack(side="left", padx=(self._s(8), 0))
+
+    def _hide_actions(self, keep_check: bool = False) -> None:
         """Hides the buttons that do not belong to the state."""
         self.install_button.set_enabled(False)
-        self.actions.pack_forget()
+        self.skip_button.set_enabled(False)
+        self.check_button.set_enabled(False)
+        self.setup_button.set_enabled(False)
+        if keep_check:
+            self._restore_actions()
+            self.setup_button.pack_forget()
+            self.install_button.pack_forget()
+            self.skip_button.pack_forget()
+            self.check_button.pack(side="left", padx=0)
+            self.check_button.set_enabled(True)
+            self.actions.pack(fill="x", pady=(self._s(14), 0))
+        else:
+            self.actions.pack_forget()
         self.link_button.pack_forget()
 
     def _show_notes(self, text: str) -> None:
-        """Fills the box with the notes of the release."""
-        if not text or not text.strip():
+        """Fills the box with the cleaned notes of the release."""
+        cleaned = clean_notes(text)
+        if not cleaned:
             self._hide_notes()
             return
         self.notes.configure(state="normal")
         self.notes.delete("1.0", "end")
-        self.notes.insert("1.0", text.strip())
+        self.notes.insert("1.0", cleaned)
         self.notes.configure(state="disabled")
+        lines = cleaned.count("\n") + 1
+        self.notes.configure(height=min(9, max(1, lines)))
         self.notes.pack(fill="both", expand=True, pady=(self._s(12), 0))
+        self.notes.bind("<MouseWheel>", self._scroll_notes)
+
+    def _scroll_notes(self, event) -> str:
+        step = -1 if getattr(event, "delta", 0) > 0 else 1
+        self.notes.yview_scroll(step, "units")
+        return "break"
 
     def _hide_notes(self) -> None:
         """Hides the box with the notes."""
@@ -406,6 +499,27 @@ class UpdateDialog(tk.Toplevel):
         self.notes.delete("1.0", "end")
         self.notes.configure(state="disabled")
         self.notes.pack_forget()
+
+    def _check_again(self) -> None:
+        if self.on_check is None:
+            return
+        self._hide_notes()
+        self._hide_actions()
+        self.progress.pack_forget()
+        self.title_label.configure(text="正在检查更新…")
+        self.message_label.configure(text="正在连接 GitHub，请稍候…")
+        self.version_label.configure(text="")
+        self.size_label.pack_forget()
+        self._relayout()
+        self.on_check()
+
+    def _skip(self) -> None:
+        if self.release is not None and self.on_skip is not None:
+            try:
+                self.on_skip(self.release.version)
+            except Exception:
+                pass
+        self._close()
 
     # ------------------------------------------------------------------
     # Actions
@@ -424,9 +538,13 @@ class UpdateDialog(tk.Toplevel):
             self._download()
             return
 
+        self._restore_actions()
+        self.install_button.pack(side="left")
         self.install_button.set_enabled(False)
         self.install_button.set_text("正在更新…")
-        self.setup_button.set_enabled(False)
+        self.check_button.set_enabled(False)
+        self.skip_button.set_enabled(False)
+        self.setup_button.pack_forget()
         self.title_label.configure(text="正在下载更新…")
         self.message_label.configure(text="请不要关闭程序，下载完成后会自动重启。")
         self._draw_badge(ACCENT, "down")
@@ -487,9 +605,15 @@ class UpdateDialog(tk.Toplevel):
         self.title_label.configure(text="更新失败")
         self.message_label.configure(text=reason)
         self._draw_badge(DANGER, "bang")
+        self._restore_actions()
+        self.actions.pack(fill="x", pady=(self._s(14), 0))
         self.install_button.set_enabled(True)
         self.install_button.set_text("重试")
-        self.setup_button.set_enabled(True)
+        self.check_button.set_enabled(True)
+        self.skip_button.set_enabled(True)
+        if self.release is not None and self.release.setup_url:
+            self.setup_button.pack(side="right")
+            self.setup_button.set_enabled(True)
         self.link_button.pack(side="left", padx=self._s(18))
         self.progress.pack_forget()
         self._relayout()

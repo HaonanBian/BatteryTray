@@ -32,8 +32,12 @@ class Config:
     """User settings."""
 
     # Seconds between battery polls. The Razer dongle needs a moment to wake
-    # up, so the default is deliberately lazy.
-    poll_interval: int = 60
+    # up, so the default is deliberately lazy. A battery level does not
+    # change at the pace the interval allows, and every poll asks six
+    # drivers and the whole HID/Bluetooth stack again, so the default is a
+    # few minutes rather than seconds. Machines that were configured with
+    # the old default keep it.
+    poll_interval: int = 180
     # Also report peripherals that are neither a mouse nor a headset (game
     # controllers, keyboards). Kept for config files written before the
     # settings window existed.
@@ -62,6 +66,9 @@ class Config:
     devices: list[str] = field(default_factory=list)
     # Custom names per device, keyed by the original device name.
     custom_names: dict[str, str] = field(default_factory=dict)
+    # The version the user chose to skip. The check still runs when asked,
+    # but a skipped version is reported as up to date instead of nagging.
+    skipped_version: str = ""
 
     @classmethod
     def load(cls) -> "Config":

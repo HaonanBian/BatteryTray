@@ -12,6 +12,8 @@ for the file.
 from __future__ import annotations
 
 import os
+import queue
+import threading
 import tkinter as tk
 from pathlib import Path
 
@@ -182,20 +184,41 @@ class DiagnosticDialog(tk.Toplevel):
     # ------------------------------------------------------------------
 
     def _build_report(self) -> None:
-        """Asks the drivers what they can see and shows the answer."""
-        from .diagnostics import build_report
+        """Asks the drivers what they can see and shows the answer.
 
-        try:
-            self.report = build_report()
-        except Exception as error:
-            self.report = f"诊断失败：{error}"
-        self._show(self.report)
+        The asking runs in a thread and only the answer comes back to the
+        Tk thread: the drivers wait on hardware, and doing that in the
+        event loop froze the window (and every other window the poll loop
+        was posting to) for the whole report.
+        """
+        results: queue.Queue = queue.Queue()
 
-        self.copy_button.set_enabled(True)
-        self.save_button.set_enabled(True)
-        self.issue_button.set_enabled(True)
-        self.subtitle.configure(
-            text="把下面的内容发给我，就能找到问题所在")
+        def worker() -> None:
+            from .diagnostics import build_report
+
+            try:
+                results.put(build_report())
+            except Exception as error:  # noqa: BLE001 - shown to the user
+                results.put(f"诊断失败：{error}")
+
+        def deliver() -> None:
+            if not self.winfo_exists():
+                return
+            try:
+                text = results.get_nowait()
+            except queue.Empty:
+                self.after(40, deliver)
+                return
+            self.report = text
+            self._show(text)
+            self.copy_button.set_enabled(True)
+            self.save_button.set_enabled(True)
+            self.issue_button.set_enabled(True)
+            self.subtitle.configure(
+                text="把下面的内容发给我，就能找到问题所在")
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.after(40, deliver)
 
     def _show(self, text: str) -> None:
         """Puts the report into the box."""
@@ -328,24 +351,48 @@ def _shorten(report: str) -> str:
     titles = parts[1::2]
     texts = parts[2::2]
 
-    kept: list[str] = []
+    # Priority, highest first. The conclusion and the final shown devices
+    # must survive a cut; the long HID and Bluetooth listings go first.
+    def priority(title: str) -> int:
+        if "结论" in title:
+            return 0
+        if "应用最终显示" in title:
+            return 1
+        if "每个驱动" in title:
+            return 2
+        if "这台机器" in title:
+            return 3
+        if "HID 子系统" in title:
+            return 5
+        return 4
+
+    sections: list[tuple[int, str]] = []
     for title, text in zip(titles, texts):
         if "HID 子系统" in title:
-            # Only the number of the interfaces and the reason they are
-            # missing are worth keeping.
-            lines = [line for line in text.splitlines()
-                     if "接口数" in line or "报错" in line
-                     or "没有接口" in line]
-            kept.append(title + "\n" + "\n".join(lines))
-            continue
-        if "每个驱动" in title:
-            # The stack traces of a failed driver are long, but they say
-            # exactly why the driver failed.
-            kept.append(title + "\n" + text)
-            continue
-        kept.append(title + "\n" + text)
+            keep = [line for line in text.splitlines()
+                    if "接口数" in line or "报错" in line
+                    or "没有接口" in line or "相关的接口" in line]
+            body = "\n".join(keep)
+        elif "蓝牙栈" in title:
+            keep = [line for line in text.splitlines()
+                    if "查询失败" in line or "没有设备" in line
+                    or "蓝牙设备节点" in line]
+            body = "\n".join(keep)
+        else:
+            body = text
+        sections.append((priority(title), title + "\n" + body))
 
-    result = "=" * 60 + "=" * 60 + "".join(kept)
+    budget = BODY_LIMIT - len("=" * 120)
+    chosen: list[tuple[int, str]] = []
+    used = 0
+    for rank, chunk in sorted(sections, key=lambda item: item[0]):
+        if used + len(chunk) > budget and chosen:
+            continue
+        chosen.append((rank, chunk))
+        used += len(chunk)
+
+    ordered = [chunk for _rank, chunk in sorted(chosen, key=lambda item: item[0])]
+    result = "=" * 60 + "=" * 60 + "".join(ordered)
     if len(result) > BODY_LIMIT:
         result = result[:BODY_LIMIT]
     return result
