@@ -49,6 +49,11 @@ class Config:
     # Draw one battery per device instead of only the device with the lowest
     # charge.
     show_every_device: bool = True
+    # The colour of the tray glyphs: "system" follows the Windows taskbar
+    # theme, "dark" keeps the light glyphs drawn for a dark taskbar and
+    # "light" switches to dark glyphs for a light (white) taskbar, where
+    # the light glyphs would be invisible.
+    tray_theme: str = "system"
     # Hide the devices that are known but not currently reachable. They
     # still show up in the tray tooltip and the quick panel, only the
     # device list leaves them out.

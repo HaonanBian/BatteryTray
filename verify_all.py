@@ -19,7 +19,7 @@ from batterytray.drivers import (asusmouse, bluetooth, devices, hidvendor,
                                   hidsupport, logitech, mouseadapter,
                                   mouseconfig, razer, vendor2, xbox)
 from batterytray.icon import (DeviceState, build_device_icon, build_icon,
-                              level_color)
+                              effective_tray_theme, level_color)
 
 
 # --------------------------------------------------------------------------
@@ -1445,6 +1445,32 @@ def test_device_icon_uses_the_device_kind():
     mouse = build_device_icon("mouse", 80, size=64)
     headset = build_device_icon("headset", 80, size=64)
     assert mouse.tobytes() != headset.tobytes()
+
+
+def test_light_tray_icon_uses_dark_glyphs_for_a_white_taskbar():
+    """The white glyphs vanish on a light taskbar; the light palette must not."""
+    from batterytray.icon import GLYPH_ON_DARK, GLYPH_ON_LIGHT
+
+    dark = build_device_icon("mouse", 80, size=64, tray_theme="dark")
+    light = build_device_icon("mouse", 80, size=64, tray_theme="light")
+    assert dark.tobytes() != light.tobytes()
+    assert _count(light, GLYPH_ON_LIGHT) > 20
+    assert _count(light, GLYPH_ON_DARK) == 0
+    assert _count(dark, GLYPH_ON_DARK) > 20
+
+
+def test_tray_theme_resolution_and_fallback(monkeypatch):
+    """Explicit choices win; "system" and unknown values follow Windows."""
+    from batterytray import icon as icon_module
+
+    monkeypatch.setattr(icon_module, "system_tray_theme", lambda: "light")
+    assert effective_tray_theme("dark") == "dark"
+    assert effective_tray_theme("light") == "light"
+    assert effective_tray_theme("system") == "light"
+    assert effective_tray_theme("nonsense") == "light"
+    assert effective_tray_theme(None) == "light"
+    monkeypatch.setattr(icon_module, "system_tray_theme", lambda: "dark")
+    assert effective_tray_theme("system") == "dark"
 
 
 # --------------------------------------------------------------------------
@@ -3925,6 +3951,27 @@ def test_the_settings_dialog_keeps_the_settings(gui_window):
         assert dialog.result.low_battery_repeat is False
         # The settings the dialog does not show are carried over.
         assert dialog.result.custom_names == config.custom_names
+    finally:
+        try:
+            dialog.destroy()
+        except Exception:
+            pass
+
+
+def test_the_settings_dialog_offers_the_tray_theme_choice(gui_window):
+    """The tray palette choice defaults to following Windows and saves."""
+    from batterytray.settingsdialog import SettingsDialog
+
+    config = Config()
+    assert config.tray_theme == "system"
+    dialog = SettingsDialog(gui_window, config, gui_window.family,
+                            gui_window.dpi)
+    try:
+        assert dialog.tray_theme_var.get() == "system"
+        dialog.tray_theme_var.set("light")
+        dialog._confirm()
+        assert dialog.result is not None
+        assert dialog.result.tray_theme == "light"
     finally:
         try:
             dialog.destroy()

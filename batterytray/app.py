@@ -653,13 +653,15 @@ class TrayApp:
 
         for name, device in wanted.items():
             if device is None:
-                image = build_device_icon("device", None, connected=False,
-                                          size=64)
+                image = build_device_icon(
+                    "device", None, connected=False, size=64,
+                    tray_theme=getattr(self.config, "tray_theme", "system"))
                 title = "BatteryTray: no devices connected"
             else:
-                image = build_device_icon(device.kind, device.percent,
-                                          device.charging, device.connected,
-                                          size=64)
+                image = build_device_icon(
+                    device.kind, device.percent, device.charging,
+                    device.connected, size=64,
+                    tray_theme=getattr(self.config, "tray_theme", "system"))
                 title = self._icon_title(device)
 
             icon = self._icons.get(name)

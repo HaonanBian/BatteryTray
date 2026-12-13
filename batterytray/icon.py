@@ -143,6 +143,60 @@ def build_icon(states: list[DeviceState], size: int = 32) -> Image.Image:
 RING_TRACK = (63, 69, 77, 230)
 RING_CHARGING = (72, 211, 128, 255)
 
+# The glyphs sitting inside the ring, per taskbar brightness. The default
+# set is the near-white drawn for a dark taskbar; on a light (white)
+# taskbar those glyphs would vanish, so the light set swaps them for dark
+# ink and a pale ring track that stays visible against white.
+GLYPH_ON_DARK = (238, 242, 246)
+GLYPH_ON_DARK_OFFLINE = (150, 158, 165)
+RING_TRACK_ON_LIGHT = (168, 176, 185, 230)
+GLYPH_ON_LIGHT = (32, 36, 42)
+GLYPH_ON_LIGHT_OFFLINE = (120, 128, 138)
+
+# The tray theme choices offered in the settings window. "system" is
+# resolved against the Windows taskbar theme at draw time.
+TRAY_THEMES = ("system", "dark", "light")
+
+
+def system_tray_theme() -> str:
+    """Returns the taskbar brightness Windows is configured with.
+
+    ``SystemUsesLightTheme`` is the taskbar theme specifically (the apps
+    theme can differ when the user picks custom colours); the apps value
+    is only a fallback. Anything unreadable means a dark taskbar, which
+    is what the icons were drawn for originally.
+    """
+    try:
+        import winreg
+
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        try:
+            for name in ("SystemUsesLightTheme", "AppsUseLightTheme"):
+                try:
+                    value, _kind = winreg.QueryValueEx(key, name)
+                except OSError:
+                    continue
+                return "light" if value else "dark"
+        finally:
+            winreg.CloseKey(key)
+    except OSError:
+        pass
+    return "dark"
+
+
+def effective_tray_theme(setting: str | None = None) -> str:
+    """Resolves a tray theme choice to the concrete palette to draw with.
+
+    ``"dark"`` means the light glyphs for a dark taskbar, ``"light"``
+    the dark glyphs for a light taskbar. ``"system"`` (and anything
+    unrecognised, e.g. from a hand-edited config) follows Windows.
+    """
+    if setting in ("dark", "light"):
+        return setting
+    return system_tray_theme()
+
 
 def _solid_device(kind: str, size: int,
                   color: tuple[int, int, int] = (238, 242, 246)) -> Image.Image:
@@ -197,13 +251,21 @@ def _solid_device(kind: str, size: int,
 
 def build_device_icon(kind: str, percent: int | None,
                       charging: bool = False, connected: bool = True,
-                      size: int = 64) -> Image.Image:
+                      size: int = 64, light: bool = False,
+                      tray_theme: str | None = None) -> Image.Image:
     """Draws a device icon inside a ring that shows its charge.
 
     The ring starts at the top and fills clockwise, using the same green,
     amber, red and blue as the rest of the app. A small green badge with a
     bolt marks a device that is charging.
+
+    ``light`` picks the dark glyphs drawn for a light (white) taskbar;
+    ``tray_theme`` is the settings choice (``"system"``/``"dark"``/
+    ``"light"``) and wins over ``light`` when given. In-app popups sit on
+    a dark background, so they simply leave both at their defaults.
     """
+    if tray_theme is not None:
+        light = effective_tray_theme(tray_theme) == "light"
     size = max(16, int(size))
     scale = 4
     dim = size * scale
@@ -213,7 +275,8 @@ def build_device_icon(kind: str, percent: int | None,
     margin = int(dim * 0.055)
     ring = max(2, int(dim * 0.082))
     box = (margin, margin, dim - margin, dim - margin)
-    draw.ellipse(box, outline=RING_TRACK, width=ring)
+    draw.ellipse(box, outline=RING_TRACK_ON_LIGHT if light else RING_TRACK,
+                 width=ring)
 
     color = level_color(percent, charging) if connected else COLOR_EMPTY
     if percent is not None and connected:
@@ -225,7 +288,10 @@ def build_device_icon(kind: str, percent: int | None,
             draw.arc(box, start=-90, end=end, fill=color, width=ring)
 
     icon_size = int(dim * 0.44)
-    icon_color = (238, 242, 246) if connected else (150, 158, 165)
+    if light:
+        icon_color = GLYPH_ON_LIGHT if connected else GLYPH_ON_LIGHT_OFFLINE
+    else:
+        icon_color = GLYPH_ON_DARK if connected else GLYPH_ON_DARK_OFFLINE
     if kind in ("mouse", "keyboard", "controller"):
         device = _solid_device(kind, icon_size, icon_color)
     else:

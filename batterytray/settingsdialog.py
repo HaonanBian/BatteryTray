@@ -45,6 +45,15 @@ KIND_LABELS = [
     ("keyboard", "键盘"),
 ]
 
+# The tray glyph palettes the user can pick in the tray card. "dark" is
+# the light-on-dark set drawn for a dark taskbar, "light" the dark ink
+# for a white taskbar; "system" follows the Windows taskbar theme.
+TRAY_THEME_LABELS = [
+    ("system", "跟随系统"),
+    ("dark", "深色任务栏（白字）"),
+    ("light", "浅色任务栏（黑字）"),
+]
+
 # The most groups of options that fit next to each other.
 MAX_COLUMNS = 2
 
@@ -340,6 +349,18 @@ class SettingsDialog(tk.Toplevel):
         box.pack(side="left")
         return box
 
+    def _radio(self, row: tk.Frame, text: str, var: tk.StringVar,
+               value: str) -> tk.Radiobutton:
+        """Adds one choice of a mutually exclusive group."""
+        s = lambda px: scale_pixels(px, self.dpi)  # noqa: E731
+        button = tk.Radiobutton(
+            row, text=text, variable=var, value=value, bg=BG_CARD,
+            fg=FG, activebackground=BG_CARD, activeforeground=FG,
+            selectcolor=BG_FIELD, highlightthickness=0, bd=0, cursor="hand2",
+            font=(self.family, -s(11)), anchor="w")
+        button.pack(side="left")
+        return button
+
     def _spin(self, row: tk.Frame, var: tk.IntVar, low: int, high: int,
               step: int) -> tk.Spinbox:
         """Adds a number field; the wheel scrolls the page over it."""
@@ -415,6 +436,12 @@ class SettingsDialog(tk.Toplevel):
         self._check(
             self._row(card), "隐藏未连接和没有电量的设备",
             self.disconnected_var)
+        chosen = config.tray_theme
+        if chosen not in {value for value, _label in TRAY_THEME_LABELS}:
+            chosen = "system"
+        self.tray_theme_var = tk.StringVar(value=chosen)
+        for value, label in TRAY_THEME_LABELS:
+            self._radio(self._row(card), label, self.tray_theme_var, value)
         return block
 
     def _diagnostic_hint(self) -> tk.Frame:
@@ -619,9 +646,13 @@ class SettingsDialog(tk.Toplevel):
 
     def _confirm(self) -> None:
         """Applies the settings and closes the dialog."""
+        chosen = self.tray_theme_var.get()
+        if chosen not in {value for value, _label in TRAY_THEME_LABELS}:
+            chosen = "system"
         new_config = Config(
             poll_interval=self._clamped_interval(),
             show_every_device=self.every_var.get(),
+            tray_theme=chosen,
             hide_disconnected=self.disconnected_var.get(),
             low_battery_threshold=self._clamped_threshold(),
             notify_low_battery=self.notify_var.get(),
