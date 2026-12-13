@@ -483,10 +483,20 @@ class TrayApp:
         self._shown_signature: tuple | None = None
         self._status_signature: tuple | None = None
 
-    @staticmethod
-    def _signature(devices: list[Device]) -> tuple:
-        """Everything a poll can change on screen, as one comparable value."""
-        return tuple(
+    def _signature(self, devices: list[Device]) -> tuple:
+        """Everything a poll can change on screen, as one comparable value.
+
+        The effective tray theme is part of it: switching between the
+        white and black tray palettes (or toggling the Windows taskbar
+        theme while following the system) changes nothing about the
+        devices, so without it the poll would see an unchanged signature
+        and skip the repaint, leaving the old palette on screen.
+        """
+        from .icon import effective_tray_theme
+
+        theme = effective_tray_theme(
+            getattr(self.config, "tray_theme", "system"))
+        return (theme,) + tuple(
             (device.name, device.percent, device.charging, device.connected,
              device.kind, device.connection, device.subtitle,
              tuple(device.detail_rows))

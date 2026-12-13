@@ -1459,6 +1459,29 @@ def test_light_tray_icon_uses_dark_glyphs_for_a_white_taskbar():
     assert _count(dark, GLYPH_ON_DARK) > 20
 
 
+def test_changing_the_tray_theme_changes_the_poll_signature():
+    """Switching white/black tray icons must force a repaint.
+
+    The poll skips repainting when the device signature is unchanged.
+    The tray theme is not a device property, so without it in the
+    signature, saving a new palette left the old tray icon on screen
+    until some device's battery happened to move.
+    """
+    from batterytray.app import Device, TrayApp
+    from batterytray.config import Config
+
+    devices = [Device("Mouse", 80, kind="mouse")]
+    app = TrayApp(config=Config(tray_theme="dark"))
+    try:
+        before = app._signature(devices)
+        app.config.tray_theme = "light"
+        assert app._signature(devices) != before
+        app.config.tray_theme = "dark"
+        assert app._signature(devices) == before
+    finally:
+        app._stop.set()
+
+
 def test_tray_theme_resolution_and_fallback(monkeypatch):
     """Explicit choices win; "system" and unknown values follow Windows."""
     from batterytray import icon as icon_module

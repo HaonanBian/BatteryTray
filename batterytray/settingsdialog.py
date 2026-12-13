@@ -46,12 +46,12 @@ KIND_LABELS = [
 ]
 
 # The tray glyph palettes the user can pick in the tray card. "dark" is
-# the light-on-dark set drawn for a dark taskbar, "light" the dark ink
+# the white-icon set drawn for a dark taskbar, "light" the black-icon set
 # for a white taskbar; "system" follows the Windows taskbar theme.
 TRAY_THEME_LABELS = [
     ("system", "跟随系统"),
-    ("dark", "深色任务栏（白字）"),
-    ("light", "浅色任务栏（黑字）"),
+    ("dark", "白色图标"),
+    ("light", "黑色图标"),
 ]
 
 # The most groups of options that fit next to each other.
