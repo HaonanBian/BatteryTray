@@ -1,4 +1,4 @@
 """Windows tray app that shows mouse and headset battery levels."""
 
-__version__ = "2.1.8"
+__version__ = "2.1.9"
 APP_NAME = "BatteryTray"

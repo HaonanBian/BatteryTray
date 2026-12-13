@@ -2675,6 +2675,54 @@ def test_single_instance_guard_blocks_a_second_holder():
     second.release()
 
 
+def test_a_second_launch_raises_the_window_of_the_running_copy():
+    """第二次启动请第一次把窗口调出来，而不是什么都不做。"""
+    guard = singleton.acquire()
+    if guard is None:
+        pytest.skip("another instance of the app is running")
+    try:
+        assert guard.wait_show(0.01) is False
+        thread = threading.Thread(
+            target=lambda: (
+                time.sleep(0.1),
+                singleton.request_show(),
+            )
+        )
+        thread.start()
+        assert guard.wait_show(3.0) is True
+        thread.join(3)
+    finally:
+        guard.release()
+
+
+def test_a_second_launch_falls_back_to_the_old_window(monkeypatch):
+    """老版本没监听事件时，直接把它的主窗口拉出来。"""
+    raised = []
+    monkeypatch.setattr(singleton, "request_show", lambda: False)
+    monkeypatch.setattr(
+        singleton,
+        "raise_window",
+        lambda title: raised.append(title) or True,
+    )
+    assert singleton.show_running_instance() is True
+    assert raised == ["BatteryTray"]
+
+
+def test_run_shows_the_copy_that_already_runs(monkeypatch):
+    """run() 拿不到互斥体时去调出已运行的窗口，不再静默退出。"""
+    import batterytray.app as app_module
+
+    called = []
+    monkeypatch.setattr(app_module.singleton, "acquire", lambda: None)
+    monkeypatch.setattr(
+        app_module.singleton,
+        "show_running_instance",
+        lambda: called.append(True) or True,
+    )
+    app_module.TrayApp().run()
+    assert called == [True]
+
+
 # --------------------------------------------------------------------------
 # Autostart
 # --------------------------------------------------------------------------
@@ -5280,4 +5328,6 @@ def test_the_progress_of_an_update_is_drawn_by_the_tkinter_thread(
     assert all(item[-1] for item in seen), \
         "every callback has to run on the tkinter thread"
     assert seen[1][1:3] == (1, "连接断了")
+
+
 

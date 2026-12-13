@@ -898,7 +898,15 @@ class TrayApp:
         """Starts the window, the tray icon and the polling thread."""
         guard = singleton.acquire()
         if guard is None:
+            # A second launch used to end here without a word, so clicking the
+            # shortcut while the tray copy was running did nothing at all.
+            # Ask the running copy for its window instead.
+            singleton.show_running_instance()
             return
+        self._guard = guard
+        threading.Thread(
+            target=self._watch_show_requests, daemon=True
+        ).start()
 
         # An update leaves its helper behind in the temporary folder; the
         # helper cannot remove the folder it is read from, so the copy it
@@ -932,6 +940,12 @@ class TrayApp:
                 except Exception:
                     pass
             guard.release()
+
+    def _watch_show_requests(self) -> None:
+        """Shows the window when someone starts the program a second time."""
+        while not self._stop.is_set():
+            if self._guard.wait_show(0.5):
+                self._post_to_window(self._show_window)
 
     def _show_window(self) -> None:
         """Brings the main window to the front."""
