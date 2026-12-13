@@ -5182,6 +5182,27 @@ def test_the_installer_carries_the_version_of_the_app():
             f"{name} says {match.group(1)} but the app is {__version__}"
 
 
+def test_the_excludes_keep_the_runtime_hooks_working():
+    """PyInstaller's own runtime hooks run before the app does.
+
+    2.1.7 dropped zipfile from the build to save about 90 KB, and every
+    copy died on startup with "Failed to execute script 'pyi_rth_inspect'
+    ... No module named 'zipfile'" before a single window was drawn. The
+    spec therefore has to keep the modules that the runtime hooks import.
+    """
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent
+    spec = (root / "BatteryTray.spec").read_text(encoding="utf-8")
+    block = spec.split("excludes=[", 1)[1].split("]", 1)[0]
+    excluded = {line.strip().strip('",') for line in block.splitlines()
+                if line.strip().startswith('"')}
+    # pyi_rth_inspect imports inspect, os, sys and zipfile at startup.
+    for name in ("zipfile", "inspect"):
+        assert name not in excluded, (
+            f"{name} is excluded but PyInstaller's runtime hooks import it")
+
+
 def test_the_progress_of_an_update_is_drawn_by_the_tkinter_thread(
         gui_window, monkeypatch, tmp_path):
     """The update must not touch tkinter from the download thread.

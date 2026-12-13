@@ -76,14 +76,16 @@ a = Analysis(
         # and the URLs are ASCII, so the IDNA tables are not needed.
         "unicodedata",
         # No configuration is stored as a decimal, fraction or CSV, and no
-        # archive is ever unpacked at runtime.
+        # archive is ever unpacked by the app. zipfile is not on this
+        # list: PyInstaller's own pyi_rth_inspect runtime hook imports it
+        # at startup, so dropping it makes every build die with
+        # "No module named 'zipfile'" before the app runs.
         "decimal",
         "_decimal",
         "_pydecimal",
         "fractions",
         "numbers",
         "statistics",
-        "zipfile",
         "tarfile",
         "gzip",
         "bz2",
