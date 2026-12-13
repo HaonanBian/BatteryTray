@@ -51,12 +51,26 @@ a = Analysis(
         "psutil",
         "pytest",
         "yaml",
+        # Pillow ships a plug-in for every format it knows. The app draws
+        # its icons with the core library and loads no picture files, so
+        # the codecs for AVIF, WebP and colour management are dead weight:
+        # the AVIF one alone is 4 MB of the 19 MB executable.
+        "PIL.AvifImagePlugin",
+        "PIL.WebPImagePlugin",
+        "PIL.ImageCms",
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
     noarchive=False,
 )
+
+# The hook that collects Pillow also copies every compiled plug-in it
+# finds, whatever the excludes above say. Dropping them here keeps the
+# plug-ins out of the executable itself.
+_DROPPED = ("pil\\_avif", "pil\\_webp", "pil\\_imagingcms", "pil\\_imagingqt")
+a.binaries = [entry for entry in a.binaries
+              if not entry[0].lower().startswith(_DROPPED)]
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 

@@ -154,7 +154,11 @@ class BatteryWindow(tk.Tk):
             except Exception:
                 # A failed UI update must not stop the main loop.
                 pass
-        self.after(50, self._drain_pending)
+        # Four times a second is enough for the calls the poll thread
+        # posts; waking the event loop twenty times a second cost about
+        # one percent of a core while the app sat in the tray doing
+        # nothing.
+        self.after(250, self._drain_pending)
 
     def _build(self) -> None:
         """Builds the window layout."""
