@@ -19,12 +19,10 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import __version__
+from . import __version__, wininet
 
 # The repository the releases are published in.
 REPO_OWNER = "HaonanBian"
@@ -276,21 +274,22 @@ def fetch_latest(timeout: int = TIMEOUT) -> Release:
 
     Raises :class:`UpdateError` when the answer cannot be used.
     """
-    request = urllib.request.Request(
-        LATEST_RELEASE_URL,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": USER_AGENT,
-        },
-    )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = response.read()
-    except urllib.error.HTTPError as exc:
+        response = wininet.open_url(
+            LATEST_RELEASE_URL,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": USER_AGENT,
+            },
+            timeout=timeout,
+        )
+        try:
+            body = b"".join(iter(lambda: response.read(), b""))
+        finally:
+            response.close()
+    except wininet.HttpError as exc:
         raise UpdateError(f"GitHub 返回了错误 {exc.code}") from exc
-    except urllib.error.URLError as exc:
-        raise UpdateError(f"连不上 GitHub：{exc.reason}") from exc
-    except OSError as exc:
+    except (wininet.UrlError, OSError) as exc:
         raise UpdateError(f"连不上 GitHub：{exc}") from exc
 
     try:
@@ -409,15 +408,12 @@ def _download_once(url: str, target: Path, progress, timeout: int) -> Path:
     os.close(handle)
     temporary_path = Path(temporary)
 
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            total = 0
-            read = 0
-            try:
-                total = int(response.headers.get("Content-Length") or 0)
-            except (TypeError, ValueError):
-                total = 0
+        response = wininet.open_url(url, headers={"User-Agent": USER_AGENT},
+                                    timeout=timeout)
+        total = response.length
+        read = 0
+        try:
             with open(temporary_path, "wb") as handle:
                 while True:
                     chunk = response.read(256 * 1024)
@@ -427,15 +423,14 @@ def _download_once(url: str, target: Path, progress, timeout: int) -> Path:
                     read += len(chunk)
                     if progress is not None:
                         progress(read, total)
-    except urllib.error.HTTPError as exc:
+        finally:
+            response.close()
+    except wininet.HttpError as exc:
         temporary_path.unlink(missing_ok=True)
         if exc.code in (403, 429, 500, 502, 503, 504):
             raise _RetryableError(f"服务器返回 {exc.code}") from exc
         raise UpdateError(f"下载失败：服务器返回 {exc.code}") from exc
-    except urllib.error.URLError as exc:
-        temporary_path.unlink(missing_ok=True)
-        raise _RetryableError(str(exc.reason)) from exc
-    except OSError as exc:
+    except (wininet.UrlError, OSError) as exc:
         temporary_path.unlink(missing_ok=True)
         raise _RetryableError(str(exc)) from exc
 

@@ -6,7 +6,6 @@ the result as a battery icon in the notification area.
 
 from __future__ import annotations
 
-import hashlib
 import threading
 import time
 from dataclasses import dataclass
@@ -34,6 +33,21 @@ KIND_OTHER = "device"
 # level like every other peripheral, so they are shown as well. A user who
 # does not want them can switch them off in the settings window.
 DEFAULT_KINDS = (KIND_MOUSE, KIND_HEADSET, KIND_CONTROLLER, KIND_KEYBOARD)
+
+
+def _fnv1a(text: str) -> str:
+    """A short, stable, shell-safe hash of *text*.
+
+    The name of a tray icon has to be unique per device and stay the same
+    across restarts, but it does not need to be cryptographically strong.
+    A 64-bit FNV-1a is enough and keeps the OpenSSL hashing modules out of
+    the executable.
+    """
+    value = 0xCBF29CE484222325
+    for byte in text.encode("utf-8"):
+        value ^= byte
+        value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return f"{value:016x}"[:12]
 
 
 @dataclass
@@ -597,7 +611,7 @@ class TrayApp:
     def _icon_name(device: Device) -> str:
         """A stable, shell-safe name for one device's tray icon."""
         key = f"{device.kind}|{device.original_name}|{device.address}"
-        digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+        digest = _fnv1a(key)
         return f"BatteryTray-{digest}"
 
     @staticmethod

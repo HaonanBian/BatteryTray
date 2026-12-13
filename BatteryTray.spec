@@ -58,6 +58,41 @@ a = Analysis(
         "PIL.AvifImagePlugin",
         "PIL.WebPImagePlugin",
         "PIL.ImageCms",
+        # The update check talks to GitHub through wininet.dll, so the
+        # whole OpenSSL stack that urllib would pull in (libssl plus
+        # libcrypto are two megabytes) is dead weight. Dropping the
+        # stdlib packages that only urllib reaches keeps them out too.
+        "ssl",
+        "hashlib",
+        "_ssl",
+        "_hashlib",
+        "urllib",
+        "http",
+        "email",
+        "ftplib",
+        # Nothing in the app reads or writes XML.
+        "xml",
+        # The drivers name characters directly, never through unicodedata,
+        # and the URLs are ASCII, so the IDNA tables are not needed.
+        "unicodedata",
+        # No configuration is stored as a decimal, fraction or CSV, and no
+        # archive is ever unpacked at runtime.
+        "decimal",
+        "_decimal",
+        "_pydecimal",
+        "fractions",
+        "numbers",
+        "statistics",
+        "zipfile",
+        "tarfile",
+        "gzip",
+        "bz2",
+        "lzma",
+        "csv",
+        "argparse",
+        "pickle",
+        "stringprep",
+        "idna",
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,

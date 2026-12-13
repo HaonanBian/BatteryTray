@@ -398,11 +398,19 @@ def _shorten(report: str) -> str:
     return result
 
 
+_QUOTE_SAFE = frozenset(
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
+
+
 def _quote(text: str) -> str:
     """Encodes the text so that it can be put into an address."""
-    from urllib.parse import quote
-
-    return quote(text, safe="")
+    encoded = bytearray()
+    for byte in text.encode("utf-8"):
+        if byte in _QUOTE_SAFE:
+            encoded.append(byte)
+        else:
+            encoded.extend(f"%{byte:02X}".encode("ascii"))
+    return encoded.decode("ascii")
 
 
 def ask_diagnostic(master: tk.Misc, family: str, dpi: float) -> None:
