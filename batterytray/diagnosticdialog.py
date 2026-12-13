@@ -383,6 +383,19 @@ def _shorten(report: str) -> str:
         sections.append((priority(title), title + "\n" + body))
 
     budget = BODY_LIMIT - len("=" * 120)
+
+    # The count of the HID interfaces is a couple of lines and says whether
+    # the wireless receiver was seen at all. The listing may be dropped, but
+    # the count is worth the room even when the report is very long, so the
+    # space for it is reserved before the other parts are chosen.
+    hid = next((text for title, text in zip(titles, texts)
+                if "HID 子系统" in title), "")
+    counting = [line for line in hid.splitlines() if "接口数" in line]
+    hid_chunk = ""
+    if counting:
+        hid_chunk = "HID 子系统（只留数量）\n" + "\n".join(counting)
+        budget -= len(hid_chunk) + len("=" * 120)
+
     chosen: list[tuple[int, str]] = []
     used = 0
     for rank, chunk in sorted(sections, key=lambda item: item[0]):
@@ -392,6 +405,8 @@ def _shorten(report: str) -> str:
         used += len(chunk)
 
     ordered = [chunk for _rank, chunk in sorted(chosen, key=lambda item: item[0])]
+    if hid_chunk and not any("HID 子系统" in chunk for _rank, chunk in chosen):
+        ordered.append(hid_chunk)
     result = "=" * 60 + "=" * 60 + "".join(ordered)
     if len(result) > BODY_LIMIT:
         result = result[:BODY_LIMIT]

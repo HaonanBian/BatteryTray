@@ -4002,6 +4002,57 @@ def test_the_settings_dialog_offers_the_tray_theme_choice(gui_window):
             pass
 
 
+def test_the_settings_dialog_is_hidden_until_it_is_built(gui_window):
+    """The window only shows itself once it is complete.
+
+    The rows are laid out before the dialog becomes visible: a window that
+    is already on screen while they are filled in shows the settings
+    painting themselves piece by piece.
+    """
+    from batterytray.settingsdialog import SettingsDialog
+
+    seen = {}
+    original = SettingsDialog._size_cards
+
+    def spy(dialog):
+        seen["alpha"] = dialog.attributes("-alpha")
+        original(dialog)
+
+    SettingsDialog._size_cards = spy
+    try:
+        dialog = SettingsDialog(gui_window, Config(), gui_window.family,
+                                gui_window.dpi)
+        try:
+            assert seen["alpha"] == 0.0
+            assert dialog.attributes("-alpha") == 1.0
+        finally:
+            dialog.destroy()
+    finally:
+        SettingsDialog._size_cards = original
+
+
+def test_every_settings_card_is_as_tall_as_its_rows(gui_window):
+    """No card clips the rows inside it.
+
+    The cards live in a canvas and do not grow by themselves, so the height
+    has to be set from the rows; reading the rows before they have been laid
+    out would leave half of every group hidden.
+    """
+    from batterytray.settingsdialog import SettingsDialog
+
+    dialog = SettingsDialog(gui_window, Config(), gui_window.family,
+                            gui_window.dpi)
+    try:
+        dialog.update_idletasks()
+        for card in dialog._cards:
+            assert int(card.cget("height")) >= card.body.winfo_reqheight()
+    finally:
+        try:
+            dialog.destroy()
+        except Exception:
+            pass
+
+
 def test_the_settings_dialog_offers_the_repeat_box(gui_window):
     """Repeat reminders are on by default, and the box turns them off."""
     from batterytray.settingsdialog import SettingsDialog

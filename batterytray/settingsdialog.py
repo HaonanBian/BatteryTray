@@ -135,14 +135,18 @@ class _Card(tk.Canvas):
                                           anchor="nw", window=self.body)
         self.bind("<Configure>", self._on_configure)
 
-    def refresh(self) -> None:
+    def refresh(self, update_layout: bool = True) -> None:
         """Sizes the card to the rows inside it.
 
         A window that is embedded in a canvas does not grow on its own when
         rows are added to it, so the height is asked for once the card is
-        filled.
+        filled. Callers that refresh several cards at once can pass
+        ``update_layout=False`` after one layout pass of their own; asking
+        for the layout once per card laid the whole dialog out repeatedly,
+        which made opening the settings take a visible moment.
         """
-        self.update_idletasks()
+        if update_layout:
+            self.update_idletasks()
         rows_height = self.body.winfo_reqheight()
         self.itemconfigure(self._window,
                            width=max(1, self.winfo_width() - 2 * self.padding),
@@ -169,6 +173,11 @@ class SettingsDialog(tk.Toplevel):
     def __init__(self, master: tk.Misc, config: Config, family: str,
                  dpi: float, on_save=None):
         super().__init__(master)
+        # The dialog is built invisible and only shown when it is complete:
+        # the rows are laid out in a couple of passes, and a window that is
+        # already on screen during them shows the settings filling
+        # themselves in piece by piece.
+        self.attributes("-alpha", 0.0)
         self.dpi = dpi
         self.family = family
         self.on_save = on_save
@@ -210,12 +219,15 @@ class SettingsDialog(tk.Toplevel):
         self.bind("<Button-5>", self._on_mousewheel)
         self.protocol("WM_DELETE_WINDOW", self._cancel)
 
-        self.update_idletasks()
-        self._layout_blocks()
+        # The dialog was laid out once while it was built (see _build); the
+        # blocks are already in their columns, so nothing needs to be laid
+        # out again here.
         self._update_scrollbar()
         self._centre()
-        # The keyboard belongs to the dialog, so Escape and Return work
-        # without clicking into the window first.
+        # Everything is in place: show the window. The keyboard belongs to
+        # the dialog, so Escape and Return work without clicking into the
+        # window first.
+        self.attributes("-alpha", 1.0)
         self.after_idle(self.focus_set)
 
     # -- building -------------------------------------------------------
@@ -283,10 +295,6 @@ class SettingsDialog(tk.Toplevel):
             self._tray_block(config),
             self._diagnostic_hint(),
         ]
-        # A card does not grow by itself inside a canvas, so every card is
-        # told how tall its rows made it before the window is laid out.
-        for card in self._cards:
-            card.refresh()
 
         # ---- The buttons ----
         tk.Frame(self, bg=BG_DIVIDER, height=1).pack(fill="x", side="bottom")
@@ -308,6 +316,20 @@ class SettingsDialog(tk.Toplevel):
                     command=self._open_diagnostic,
                     background=BG).pack(side="left", padx=s(18),
                                         pady=s(10))
+
+        # Every widget is in place now. The groups are put into their
+        # columns and the window is laid out once; the cards are then told
+        # how tall their rows made them. Sizing the cards from inside that
+        # first layout would read their heights before the rows have been
+        # laid out, so the rows would be clipped.
+        self._layout_blocks()
+        self.update_idletasks()
+        self._size_cards()
+
+    def _size_cards(self) -> None:
+        """Sizes every card to the rows it holds."""
+        for card in self._cards:
+            card.refresh(update_layout=False)
 
     def _new_block(self, title: str, hint: str) -> tuple[tk.Frame, _Card]:
         """Adds the heading of a group of options and an empty card."""
@@ -470,14 +492,23 @@ class SettingsDialog(tk.Toplevel):
         """How many groups fit next to each other."""
         width = self.canvas.winfo_width()
         if width <= 1:
-            # The canvas has not been laid out yet.
-            width = max(1, self.winfo_width() - scale_pixels(46, self.dpi))
+            # The canvas has not been laid out yet. The groups are placed
+            # before the dialog is shown for the first time, so the width
+            # the window was given is what they will get.
+            width = self._requested_width() - scale_pixels(46, self.dpi)
         if width <= 1:
             return 1
         # A group needs room for a label and a number field; the gap sits
         # between two columns.
         needed = scale_pixels(290, self.dpi) + self._gap
         return max(1, min(MAX_COLUMNS, width // needed))
+
+    def _requested_width(self) -> int:
+        """The width the window was given, even before it is mapped."""
+        try:
+            return int(self.wm_geometry().split("+")[0].split("x")[0])
+        except (ValueError, IndexError):
+            return max(1, self.winfo_width())
 
     def _layout_blocks(self) -> None:
         """Places the groups in as many columns as fit.
