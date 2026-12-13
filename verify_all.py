@@ -5251,6 +5251,37 @@ def test_the_excludes_keep_the_runtime_hooks_working():
             f"{name} is excluded but PyInstaller's runtime hooks import it")
 
 
+def test_the_build_keeps_the_pillow_ico_plugin_for_the_tray():
+    """pystray saves the tray image through Pillow's ICO plug-in.
+
+    The frozen 2.1.9 build died inside the tray thread with
+    ``KeyError: 'ICO'``: the process stayed alive, the window worked,
+    but no tray icon was ever created, so the app looked gone. Nothing
+    in our code imports the plug-in (pystray reaches it by saving an
+    image as .ico), so the spec has to name it as a hidden import and
+    must not exclude it while pruning the other Pillow plug-ins.
+    """
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent
+    spec = (root / "BatteryTray.spec").read_text(encoding="utf-8")
+    assert '"PIL.IcoImagePlugin"' in spec.split("excludes=[")[0], (
+        "PIL.IcoImagePlugin has to be a hidden import: pystray saves "
+        "the tray icon as ICO and otherwise the frozen tray never loads")
+    block = spec.split("excludes=[", 1)[1].split("]", 1)[0]
+    excluded = {line.strip().strip('",') for line in block.splitlines()
+                if line.strip().startswith('"')}
+    assert "PIL.IcoImagePlugin" not in excluded
+    # IcoImagePlugin imports PngImagePlugin, which imports fractions
+    # (and numbers/decimal transitively). Pillow swallows that
+    # ImportError inside Image.init(), so excluding them silently
+    # unregisters ICO even though the plug-in file is in the build.
+    for name in ("fractions", "numbers", "decimal"):
+        assert name not in excluded, (
+            f"{name} is excluded but PIL.PngImagePlugin (needed by "
+            "PIL.IcoImagePlugin for the tray icon) imports it")
+
+
 def test_the_progress_of_an_update_is_drawn_by_the_tkinter_thread(
         gui_window, monkeypatch, tmp_path):
     """The update must not touch tkinter from the download thread.

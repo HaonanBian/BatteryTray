@@ -41,6 +41,13 @@ a = Analysis(
         "batterytray.drivers.hidsupport",
         "batterytray.drivers.xbox",
         "batterytray.toast",
+        # pystray hands the tray image to Pillow as an .ico stream
+        # (pystray._util.serialized_image). Without this plug-in the
+        # frozen app dies with KeyError: 'ICO' inside the tray thread:
+        # the process stays alive but no tray icon is ever created.
+        # Keep it here explicitly - the excludes below prune Pillow
+        # plug-ins, and nothing in our own code imports this one.
+        "PIL.IcoImagePlugin",
     ],
     hookspath=[],
     hooksconfig={},
@@ -80,11 +87,12 @@ a = Analysis(
         # list: PyInstaller's own pyi_rth_inspect runtime hook imports it
         # at startup, so dropping it makes every build die with
         # "No module named 'zipfile'" before the app runs.
-        "decimal",
-        "_decimal",
-        "_pydecimal",
-        "fractions",
-        "numbers",
+        # decimal/fractions/numbers are not on this list either:
+        # PIL.PngImagePlugin imports fractions (and numbers),
+        # PIL.IcoImagePlugin imports PngImagePlugin, and Pillow swallows
+        # the ImportError inside Image.init(), so the ICO encoder never
+        # registers and pystray dies with KeyError: 'ICO' while the
+        # process stays alive with no tray icon at all.
         "statistics",
         "tarfile",
         "gzip",
