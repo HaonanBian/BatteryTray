@@ -482,6 +482,9 @@ class TrayApp:
         # poll, not the reading.
         self._shown_signature: tuple | None = None
         self._status_signature: tuple | None = None
+        # The release found by the silent startup check, if any. It drives
+        # the blue dot on the check-for-update button.
+        self._update_release = None
 
     def _signature(self, devices: list[Device]) -> tuple:
         """Everything a poll can change on screen, as one comparable value.
@@ -780,6 +783,38 @@ class TrayApp:
     # Checking for an update
     # ------------------------------------------------------------------
 
+    def check_update_silently(self) -> None:
+        """Checks for a newer release in the background, at startup.
+
+        Nothing is shown: a release that is newer than the running copy
+        (and not the skipped one) only lights the blue dot on the
+        check-for-update button, and a failed check is quietly forgotten.
+        The skipped-version handling is shared with the manual check.
+        """
+        def found(release) -> None:
+            self._update_release = release
+            window = self._window
+            if window is not None:
+                window.set_update_available(release is not None)
+
+        def failed(_reason: str) -> None:
+            pass
+
+        self.check_update_async(on_result=found, on_error=failed)
+
+    def note_update_found(self, release) -> None:
+        """Remembers a release found by a manual check, for the dot."""
+        self._update_release = release
+        window = self._window
+        if window is not None:
+            window.set_update_available(release is not None)
+
+    def clear_update_dot(self) -> None:
+        """Hides the blue dot, e.g. once the update has been looked at."""
+        window = self._window
+        if window is not None:
+            window.set_update_available(False)
+
     def check_update_async(self, on_result=None, on_error=None) -> None:
         """Looks for a newer release without blocking the interface.
 
@@ -807,6 +842,8 @@ class TrayApp:
 
     def skip_update_version(self, version: str) -> None:
         self.config.skipped_version = (version or "").lstrip("vV")
+        self._update_release = None
+        self.clear_update_dot()
         try:
             self.config.save()
         except OSError:
@@ -937,6 +974,12 @@ class TrayApp:
         self._window.protocol("WM_DELETE_WINDOW", self._window.withdraw)
 
         threading.Thread(target=self._loop, daemon=True).start()
+
+        # Look for a newer release in the background, so the blue dot on
+        # the check-for-update button can light up on its own. This only
+        # sets the dot; nothing pops up.
+        if hasattr(self, "check_update_silently"):
+            self.check_update_silently()
 
         try:
             self._window.mainloop()

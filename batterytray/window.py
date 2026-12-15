@@ -256,10 +256,21 @@ class BatteryWindow(tk.Tk):
                     background=BG).pack(side="right", padx=(0, s(18)),
                                         pady=s(6))
 
-        GlassButton(footer, "检查更新", self.family, dpi,
+        self.update_button = GlassButton(footer, "检查更新", self.family, dpi,
                     command=self._open_update_check,
-                    background=BG).pack(side="right", padx=(0, s(10)),
+                    background=BG)
+        self.update_button.pack(side="right", padx=(0, s(10)),
                                         pady=s(6))
+        # A newer release may already be known (the silent check at
+        # startup can finish before the window exists).
+        self.set_update_available(
+            getattr(self.app, "_update_release", None) is not None)
+
+    def set_update_available(self, available: bool) -> None:
+        """Shows or hides the blue dot on the check-for-update button."""
+        button = getattr(self, "update_button", None)
+        if button is not None:
+            button.set_dot(bool(available))
 
     def _open_settings(self) -> None:
         """Shows the settings dialog and applies the result."""
@@ -561,8 +572,12 @@ class BatteryWindow(tk.Tk):
         def found(release):
             """Shows what the check found."""
             if release is None:
+                self.set_update_available(False)
                 dialog.show_up_to_date()
             else:
+                self.set_update_available(True)
+                if hasattr(app, "note_update_found"):
+                    app.note_update_found(release)
                 dialog.show_new_version(release)
 
         def failed(reason: str):

@@ -57,6 +57,9 @@ FG_DIM = "#A9B3BC"
 FG_MUTED = "#7E8993"
 
 # The green used for a healthy battery and for the accent of the app.
+# The blue dot that says there is something new to look at, such as an
+# available update, on a button.
+UPDATE_DOT = "#4A9EFF"
 ACCENT = "#A9D3B6"
 # The colour of a battery that is charging.
 CHARGING = "#8FC3DF"
@@ -260,6 +263,9 @@ class GlassButton(tk.Canvas):
         # A disabled button does not react to the pointer and is drawn in
         # a quieter colour.
         self._enabled = True
+        # A small blue dot in the top-right corner, for "there is an
+        # update" on the check-for-update button.
+        self._dot = False
 
         self._font = (family, -scale_pixels(11, dpi),
                       "bold" if accent else "normal")
@@ -287,6 +293,14 @@ class GlassButton(tk.Canvas):
         pad_x = scale_pixels(15, self.dpi)
         self._width = measure.measure(text) + pad_x * 2
         self.configure(width=self._width)
+        self._draw()
+
+    def set_dot(self, shown: bool) -> None:
+        """Shows or hides the blue dot in the top-right corner."""
+        shown = bool(shown)
+        if shown == self._dot:
+            return
+        self._dot = shown
         self._draw()
 
     def set_enabled(self, enabled: bool) -> None:
@@ -331,6 +345,15 @@ class GlassButton(tk.Canvas):
         self.create_polygon(shape, fill=self._fill(), outline="")
         self.create_text(self._width / 2, self._height / 2, text=self._text,
                          fill=self._text_color(), font=self._font)
+        if self._dot:
+            # The dot sits on the top-right corner of the button, the
+            # way the gear in the reference carries its blue badge.
+            diameter = max(6.0, self._height * 0.28)
+            cx = self._width - diameter / 2 - 1
+            cy = diameter / 2 + 1
+            r = diameter / 2
+            self.create_oval(cx - r, cy - r, cx + r, cy + r,
+                             fill=UPDATE_DOT, outline="")
 
     # -- events ---------------------------------------------------------
 
