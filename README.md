@@ -10,14 +10,14 @@ Check the battery levels of wireless mice, keyboards, Bluetooth headsets and gam
 
 ## 📥 下载
 
-下表是已发布的 **v2.1.15**，只支持鼠标续航估算。**v2.2.0 源码版**已支持键盘、耳机和手柄，尚未发布安装包。
+**v2.2.0 已发布**。点击托盘图标，查看鼠标、键盘、耳机和手柄各自的预计剩余续航。已安装旧版的用户可以右键点击托盘图标，选择「检查更新」。
 
 | 版本 | 文件 | 说明 |
 |------|------|------|
-| **安装版（推荐）** | [`BatteryTray-Setup-2.1.15.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.1.15/BatteryTray-Setup-2.1.15.exe) | 带安装向导，装完自带开始菜单快捷方式和卸载程序 |
-| **便携版** | [`BatteryTray-2.1.15-portable.zip`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.1.15/BatteryTray-2.1.15-portable.zip) | 解压即用，免安装 |
+| **安装版（推荐）** | [`BatteryTray-Setup-2.2.0.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.2.0/BatteryTray-Setup-2.2.0.exe) | 带安装向导，装完自带开始菜单快捷方式和卸载程序 |
+| **便携版** | [`BatteryTray-2.2.0-portable.zip`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.2.0/BatteryTray-2.2.0-portable.zip) | 解压即用，免安装 |
 
-> 免安装用户也可以直接下载 [`BatteryTray-2.1.15.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.1.15/BatteryTray-2.1.15.exe)（单文件版，双击即运行）。
+> 免安装用户也可以直接下载 [`BatteryTray-2.2.0.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.2.0/BatteryTray-2.2.0.exe)（单文件版，双击即运行）。
 >
 > 旧版本见 [Releases](https://github.com/HaonanBian/BatteryTray/releases)。
 

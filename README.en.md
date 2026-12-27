@@ -37,7 +37,7 @@ Selected Razer mice and the ROG Keris Wireless AimPoint also support DPI, pollin
 
 ## How much battery life is left?
 
-Click a tray icon to see the estimated hours left for each device. The 2.1.15 release supports wireless mice. The 2.2.0 source build adds keyboards, headsets and controllers. Each device has its own history. BatteryTray hides the estimate when a device reports that it is charging, is wired or has no usable battery reading.
+Click a tray icon to see the estimated hours left for each device. [Version 2.2.0](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.2.0) extends battery life estimates from wireless mice to keyboards, headsets and controllers. Each device has its own history. BatteryTray hides the estimate when a device reports that it is charging, is wired or has no usable battery reading.
 
 When you see **正在收集电量数据…**, BatteryTray is waiting for enough discharge data. Some devices report only a few battery levels. For example, XInput controllers report empty, low, medium or full. The first estimate can take longer to appear and will be less precise. To hide estimates, turn off **设置 → 托盘图标 → 显示设备剩余续航**.
 
