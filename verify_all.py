@@ -20,6 +20,7 @@ from batterytray.drivers import (asusmouse, bluetooth, devices, hidvendor,
                                   mouseconfig, razer, vendor2, xbox)
 from batterytray.icon import (DeviceState, build_device_icon, build_icon,
                               effective_tray_theme, level_color)
+from batterytray.runtime import RuntimeEstimator
 
 
 # --------------------------------------------------------------------------
@@ -2847,6 +2848,111 @@ def test_the_startup_target_quotes_the_script_when_running_from_source(monkeypat
 
 
 # --------------------------------------------------------------------------
+# Mouse runtime estimates
+# --------------------------------------------------------------------------
+
+
+def test_mouse_runtime_learns_only_complete_intervals_and_smooths(tmp_path):
+    path = tmp_path / "pace.json"
+    runtime = RuntimeEstimator(path)
+
+    def reading(at, level):
+        return runtime.observe({"A": level}, at, 180).get("A")
+
+    assert reading(0, 80) is None
+    assert reading(180, 80) is None
+    assert not path.exists()
+    assert reading(360, 79) == pytest.approx(7.9)
+    # The first fully observed drop replaces the initial partial interval.
+    assert reading(540, 78) == pytest.approx(3.9)
+    saved = path.read_bytes()
+    assert reading(720, 79) == pytest.approx(3.95)
+    assert reading(900, 78) == pytest.approx(3.9)
+    assert path.read_bytes() == saved
+    # A 540 second interval gets a quarter of the weight alongside 180.
+    assert reading(1080, 77) == pytest.approx(77 * 270 / 3600)
+    assert reading(1090, 76) == pytest.approx(76 * 270 / 3600)
+
+
+def test_mouse_runtime_ignores_gaps_and_recharges(tmp_path):
+    runtime = RuntimeEstimator(tmp_path / "pace.json")
+    for at, level in [(0, 80), (180, 79), (3600, 75), (3780, 74),
+                      (3960, 95), (4140, 94), (4320, 50), (4500, 49)]:
+        assert runtime.observe({"A": level}, at, 180) == {}
+    assert runtime.observe({}, 4680, 180) == {}
+    assert runtime.observe({"A": 48}, 4690, 180) == {}
+    assert runtime.observe({"A": 47}, 4870, 180) == {}
+    assert runtime.observe({"A": 46}, 5050, 180)["A"] == pytest.approx(2.3)
+    runtime.observe({}, 5230, 180)
+    # Keep the rate, never learn a slower one from the hours away.
+    assert runtime.observe({"A": 40}, 86400, 180)["A"] == pytest.approx(2)
+
+
+def test_mouse_runtime_separates_mice_and_restores_speeds_only(tmp_path):
+    path = tmp_path / "pace.json"
+    runtime = RuntimeEstimator(path)
+    runtime.observe({"A": 90, "B": 85}, 0, 600)
+    assert runtime.observe({"A": 88, "B": 84}, 600, 600) == pytest.approx(
+        {"A": 88 / 12, "B": 14})
+    runtime.observe({"A": 87, "B": 82}, 1200, 600)
+    restarted = RuntimeEstimator(path)
+    assert restarted.observe({"A": 84, "B": 72, "C": 88}, 1800, 600) == (
+        pytest.approx({"A": 14, "B": 6}))
+
+
+def test_mouse_runtime_bad_cache_and_unwritable_storage(tmp_path):
+    path = tmp_path / "pace.json"
+    for content in ("{", "null", '{"learned":{"A":true,"B":"bad","C":1e900}}'):
+        path.write_text(content, encoding="utf-8")
+        runtime = RuntimeEstimator(path)
+        assert runtime.observe({"A": 60, "B": 60, "C": 60}, 0, 180) == {}
+    runtime = RuntimeEstimator(path / "not-a-directory.json")
+    runtime.observe({"A": 81}, 0, 600)
+    assert runtime.observe({"A": 80}, 600, 600)["A"] == pytest.approx(80 / 6)
+
+
+def test_mouse_runtime_poll_tracks_unchanged_levels_and_renames(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from batterytray import app
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    tray = app.TrayApp(Config(notify_low_battery=False))
+    mouse = Device("Original", 81, kind="mouse", connection="2.4G")
+    monkeypatch.setattr(app, "collect_devices", lambda config: ([mouse], []))
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(tray, "_write_status", lambda *args: None)
+    refreshes = []
+    monkeypatch.setattr(tray, "_refresh_window", lambda ds: refreshes.append(
+        ds[0].remaining_hours))
+    for now in (0, 180, 360, 540):
+        tray._poll()
+    assert refreshes == [None]
+    mouse = Device("新名字", 80, original_name="Original", kind="mouse",
+                   connection="2.4G")
+    now = 720
+    tray._poll()
+    assert refreshes == [None, 16]
+    assert (tmp_path / "BatteryTray" / "mouse-runtime.json").exists()
+    assert "小时" not in build_tooltip([mouse])
+
+    # Disabled polls must neither learn nor bridge the time spent paused.
+    path = tmp_path / "BatteryTray" / "mouse-runtime.json"
+    saved = path.read_bytes()
+    tray.apply_config(Config(show_mouse_runtime=False))
+    for now, level in [(780, 79), (840, 78)]:
+        mouse = Device("Original", level, kind="mouse", connection="2.4G")
+        tray._poll()
+        assert mouse.remaining_hours is None
+    assert path.read_bytes() == saved
+    tray.apply_config(Config(show_mouse_runtime=True))
+    now = 900
+    mouse = Device("Original", 75, kind="mouse", connection="2.4G")
+    tray._poll()
+    assert mouse.remaining_hours == 15
+    assert path.read_bytes() == saved
+
+
+# --------------------------------------------------------------------------
 # Poll loop
 # --------------------------------------------------------------------------
 
@@ -3316,6 +3422,69 @@ def test_quick_panel_marks_charging_devices(gui_window):
         panel.destroy()
 
 
+def test_quick_panel_mouse_runtime_shares_connection_line(gui_window):
+    from batterytray.dpi import scale_pixels
+    from batterytray.quickpanel import DeviceRow, ROW_HOVER, PANEL_BG
+
+    for dpi in (96, 120, 144, 192):
+        row = DeviceRow(gui_window, gui_window.family, "Segoe UI", dpi)
+        try:
+            row.place(x=0, y=0)
+            mouse = Device("ROG Keris Wireless Aimpoint", 72, kind="mouse",
+                           connection="2.4GHz 无线")
+            for hours, text in [(None, "正在收集电量数据…"), (24, "约剩 24 小时"),
+                                (2.5, "约剩 2.5 小时"), (0.3, "剩余不足 1 小时")]:
+                mouse.remaining_hours = hours
+                row.update(mouse)
+                gui_window.update_idletasks()
+                label = row.runtime_label
+                assert label.cget("text") == text
+                assert row.state_label.cget("text") == "2.4GHz 无线"
+                assert row.state_label.winfo_x() == scale_pixels(58, dpi)
+                assert label.winfo_y() == row.state_label.winfo_y()
+                assert label.winfo_x() > (row.state_label.winfo_x()
+                                          + row.state_label.winfo_width())
+                right = label.winfo_x() + label.winfo_width()
+                assert right == row.name_label.winfo_x() + row.name_label.winfo_width()
+                assert right < row.percent_label.winfo_x()
+            for name in ("鼠标", "Very long mouse name " * 4):
+                row.update(Device(name, 60, kind="mouse", connection="2.4GHz 无线"))
+                gui_window.update_idletasks()
+                assert label.winfo_x() >= (row.state_label.winfo_x()
+                                           + row.state_label.winfo_width()
+                                           + scale_pixels(12, dpi))
+                assert label.winfo_x() + label.winfo_width() < row.percent_label.winfo_x()
+            row._enter()
+            assert label.cget("bg") == ROW_HOVER
+            row._leave()
+            assert label.cget("bg") == PANEL_BG
+            assert label.bind("<Double-Button-1>")
+        finally:
+            row.destroy()
+
+
+def test_quick_panel_mouse_runtime_only_for_discharging_mice(gui_window):
+    from batterytray.quickpanel import DeviceRow
+
+    row = DeviceRow(gui_window, gui_window.family, "Segoe UI", 96)
+    try:
+        row.update(Device("Mouse", 60, kind="mouse", connection="蓝牙连接",
+                          remaining_hours=12))
+        assert row.runtime_label.cget("text") == "约剩 12 小时"
+        for device in [Device("Mouse", 75, kind="mouse", charging=True),
+                       Device("Mouse", 90, kind="mouse", connected=False),
+                       Device("Mouse", 60, kind="mouse", connection="USB"),
+                       Device("Mouse", 50, kind="mouse", connection="有线连接"),
+                       Device("Mouse", None, kind="mouse"),
+                       Device("Mouse", 0, kind="mouse"),
+                       Device("Headset", 22, kind="headset"),
+                       Device("Keyboard", 80, kind="keyboard")]:
+            row.update(device)
+            assert row.runtime_label.cget("text") == ""
+    finally:
+        row.destroy()
+
+
 def test_quick_panel_hides_disconnected_devices(gui_window):
     """The popup only lists the devices that are connected."""
     from batterytray.quickpanel import QuickPanel
@@ -3376,6 +3545,21 @@ def test_quick_panel_stays_open_until_clicked_outside(gui_window):
         assert panel._visible is True
     finally:
         panel.destroy()
+
+
+def test_destroying_an_open_quick_panel_stops_the_mouse_watcher(gui_window):
+    from unittest.mock import Mock
+    from batterytray.quickpanel import QuickPanel
+
+    panel = QuickPanel(gui_window)
+    watcher = panel._watcher = Mock()
+    watcher.take_click.return_value = False
+    try:
+        panel.show()
+        watcher.start.assert_called_once_with()
+    finally:
+        panel.destroy()
+    watcher.stop.assert_called_once_with()
 
 
 def test_tray_menu_has_a_default_item_for_the_panel():
@@ -3979,6 +4163,44 @@ def test_the_settings_dialog_keeps_the_settings(gui_window):
             dialog.destroy()
         except Exception:
             pass
+
+
+def test_mouse_runtime_setting_saves_and_updates_the_popup_immediately(
+        gui_window, tmp_path, monkeypatch):
+    from batterytray import settingsdialog
+    from batterytray.app import TrayApp
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    folder = tmp_path / "BatteryTray"
+    folder.mkdir()
+    (folder / "config.json").write_text('{"skipped_version":"2.0"}', encoding="utf-8")
+    tray = TrayApp(Config.load())
+    assert tray.config.show_mouse_runtime is True
+    monkeypatch.setattr(gui_window, "app", tray)
+    tray.devices = [Device("Mouse", 60, kind="mouse", connection="2.4GHz 无线",
+                           remaining_hours=20),
+                    Device("Other", 70, kind="mouse", connection="2.4G")]
+
+    def toggle(master, config, family, dpi):
+        dialog = settingsdialog.SettingsDialog(master, config, family, dpi)
+        assert dialog.runtime_var.get() is config.show_mouse_runtime
+        dialog.runtime_var.set(not dialog.runtime_var.get())
+        dialog._confirm()
+        return dialog.result
+
+    monkeypatch.setattr(settingsdialog, "ask_settings", toggle)
+    gui_window.set_devices(tray.devices)
+    for enabled in (False, True):
+        gui_window.open_settings()
+        assert Config.load().show_mouse_runtime is enabled
+        assert Config.load().skipped_version == "2.0"
+        for refresh in (False, True):
+            if refresh:
+                gui_window.set_devices(tray.devices)
+            first, second = gui_window.quick_panel._rows
+            assert first.state_label.cget("text") == "2.4GHz 无线"
+            assert first.runtime_label.cget("text") == ("约剩 20 小时" if enabled else "")
+            assert second.runtime_label.cget("text") == ("正在收集电量数据…" if enabled else "")
 
 
 def test_the_settings_dialog_offers_the_tray_theme_choice(gui_window):

@@ -1,8 +1,12 @@
 # BatteryTray
 
-Windows 托盘电量显示工具 —— 在系统托盘里查看**鼠标、键盘**和**耳机**的电量。
+[English guide](README.en.md) · [下载最新版](https://github.com/HaonanBian/BatteryTray/releases/latest) · [支持的设备](#支持的设备) · [功能说明](FEATURES.md) · [反馈问题](https://github.com/HaonanBian/BatteryTray/issues)
 
-![托盘图标](assets/batterytray.png)
+在 **Windows 系统托盘**里，点一下就能查看无线鼠标、键盘、蓝牙耳机和游戏手柄的电量。可以给每台设备留一个图标，也可以只显示电量最低的那台。低电量提醒默认在 20% 触发。
+
+Check the battery levels of wireless mice, keyboards, Bluetooth headsets and game controllers from the Windows system tray.
+
+![托盘弹窗里同时显示雷蛇鼠标、键盘和蓝牙耳机的电量](assets/preview-tray.png)
 
 ## 📥 下载
 
@@ -13,21 +17,26 @@ Windows 托盘电量显示工具 —— 在系统托盘里查看**鼠标、键�
 
 > 免安装用户也可以直接下载 [`BatteryTray-2.1.14.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.1.14/BatteryTray-2.1.14.exe)（单文件版，双击即运行）。
 >
-> 想要**每个设备一根电量条**还是**只显示最危险的那个**，在设置里一键切换。
->
-> 旧版本在 [Releases](https://github.com/HaonanBian/BatteryTray/releases) 里可以找到。
+> 旧版本见 [Releases](https://github.com/HaonanBian/BatteryTray/releases)。
 
-📖 完整功能介绍见 **[FEATURES.md](FEATURES.md)**。
+### 无线鼠标还能用多久？
+
+**源码预览** · [从 `main` 分支运行](#从源码运行)即可体验。上方的 v2.1.14 下载包尚未包含此功能。
+
+BatteryTray 根据每只鼠标最近的耗电速度，估算剩余使用时间。首次使用需要等电量下降，充电时会隐藏估算。下图使用模拟读数。
+
+![同一托盘弹窗中，雷蛇毒蝰 V3 Pro 预计还能使用 20 小时，ROG 月刃预计还能使用 24 小时](assets/preview-mouse-runtime.png)
 
 ## ✨ 功能一览
 
 - 直接通过 USB HID 读取 **雷蛇毒蝰 V3 Pro** 和 **ROG 月刃无线 AimPoint（Keris Wireless AimPoint）** 的电量，**不需要装雷蛇 Synapse / 奥创中心**，不需要内核驱动，不需要管理员权限
-- **直接在软件里改鼠标参数** —— DPI、回报率、DPI 挡位、按键映射，全部写进鼠标板载，关掉软件甚至换台电脑都还在
+- **鼠标设置**支持部分雷蛇鼠标和 ROG 月刃无线 AimPoint，可调整 DPI、回报率、DPI 挡位和按键映射。可用选项取决于型号和连接方式。
 - **多品牌电量** —— 罗技 HID++（鼠标 + 键盘）、ATK/VXE/VGN、Endgame Gear、VAXEE/ZYGEN、Nordic nRF 2.4G 设备，以及 AULA、MCHOSE、Keychron、Pulsar、Lamzu、Ninjutso、Bloody、HyperX、SteelSeries、Lofree、NZXT、ASUS ROG 键盘等 20+ 个品牌
 - 通过 Windows 蓝牙协议栈读取**蓝牙耳机**电量
 - **每台在线设备一个托盘图标**：鼠标 / 键盘 / 耳机轮廓，外面一圈环形电量表；**圆环颜色和电量颜色一致**（绿色充足、橙色中等、红色低电、蓝色充电）
 - **左键点击托盘图标**弹出竖排列表：每行是**托盘同款环形图标 + 设备名 + 精确百分比**，点别处自动收起
-- **右键菜单**：查看电量 / 打开主窗口 / 立即刷新 / 设置 / 开机自启 / 打开启动文件夹 / 退出
+- **鼠标剩余续航（源码预览）**显示在连接方式右侧。首次使用时显示「正在收集电量数据…」，观察到足够的电量下降后显示「约剩 24 小时」等估算值。
+- **右键菜单**提供查看电量、打开主窗口、立即刷新、设置、检查更新、开机自启、打开启动文件夹和退出。
 - **主窗口**为紧凑电量行：**电池图标里直接显示百分比**，后面是设备名，支持**自定义设备名称**
 - **单实例运行**（命名互斥量），重复点击托盘不会堆叠
 - **低电量系统通知**，阈值可调（1–100%）
@@ -41,21 +50,15 @@ Windows 托盘电量显示工具 —— 在系统托盘里查看**鼠标、键�
 |---------|--------|
 | 左键一点，竖排显示每台设备的环形图标、名称和百分比，点击别处自动收起 | 紧凑电量行，百分比直接写在电池图标里，可改名、可设置 |
 
-![托盘电量条](assets/preview-tray.png)
-
 ![托盘环形图标](assets/preview-tray-icons.png)
 
 ![主窗口](assets/preview-main.png)
 
 ## 🚀 快速开始
 
-安装版一路下一步即可。免安装的话：
-
-```
-dist\BatteryTray.exe
-```
-
-把它放到一个**固定目录**（例如 `C:\Tools\BatteryTray\`），然后在托盘图标上右键勾选 **Start with Windows** 即可开机自启。
+1. 运行安装向导，或将便携版解压到固定目录，双击其中的 `BatteryTray.exe`。单文件版可直接双击运行。
+2. 在任务栏右下角找到设备图标，左键查看电量。如果图标被折叠，先点通知区域的向上箭头。
+3. 右键选择「设置」可调整设备类型和提醒阈值。想要开机自启，勾选 **Start with Windows**。
 
 快捷方式放在：
 
@@ -163,7 +166,7 @@ Windows 把电量写进设备节点后**不会清除**。耳机关机、超出�
 
 #### 未连接设备的显示位置
 
-离线设备只在**主窗口**出现，托盘弹出面板、托盘图标和悬停提示里都看不到它们。这样托盘保持清爽，只有真正能读���电量的设备才占位置。
+离线设备只在**主窗口**出现，托盘弹出面板、托盘图标和悬停提示里都看不到它们。
 
 | 位置 | 显示内容 |
 |------|---------|
@@ -195,9 +198,10 @@ Windows 把电量写进设备节点后**不会清除**。耳机关机、超出�
 | NZXT Lift Elite 无线鼠标 | 2.4G 接收器与 USB 线，两种连接同一个图标，只读电量 |
 | ASUS ROG 键盘 | Falchion / Azoth / Strix Scope / Claymore II 等家族，只读电量 |
 | 蓝牙耳机 | 通过 HFP 上报电量的设备（Sony、WH-CH720N 等） |
-| 蓝牙手柄 / 键鼠 | 可在**设置窗口**里勾选开启 |
+| 蓝牙手柄 / 键鼠 | 读取 Windows 提供的电量信息 |
+| Xbox 手柄 | 通过 XInput 读取无线手柄的电量档位 |
 
-默认只显示鼠标和耳机，手柄和键盘要在设置里打开。新增品牌目前只读取电量；DPI、回报率和改键仍只对雷蛇和 ROG 月刃开放。
+新安装时默认显示鼠标、耳机、手柄和键盘，可在设置里逐项关闭。具体支持情况取决于型号和连接方式。DPI、回报率和改键仅对部分雷蛇鼠标和 ROG 月刃开放。
 
 完整的品牌与协议清单见 **[FEATURES.md](FEATURES.md)** 的「支持的品牌与协议」一节。
 
@@ -258,6 +262,7 @@ VXE V75 Pro 键盘例外：它使用 `320F:5088` 的 `0xFF1C` 厂商集合，请
 | 启用低电量通知 | 关闭后不再弹系统通知 |
 | 轮询间隔（秒） | 范围 15–3600 |
 | 托盘图标显示所有设备的电量 | 关闭则只画电量最低的那台 |
+| 显示鼠标剩余续航 | 默认开启。在「托盘图标」下取消勾选并保存，会隐藏预计小时数和采集提示，暂停估算并保留已有记录。 |
 
 保存后立即生效并写入配置文件。
 
@@ -308,10 +313,11 @@ issue（内容已经填好了，粘贴给我就行）。
 
 | 字段 | 默认值 | 说明 |
 |------|--------|------|
-| `poll_interval` | 60 | 轮询间隔（秒），最小 15 |
-| `enabled_kinds` | `null` | 要显示的设备类型；`null` 表示默认（鼠标+耳机），空数组表示全部关闭 |
+| `poll_interval` | 180 | 轮询间隔（秒），范围 15–3600 |
+| `enabled_kinds` | `null` | `null` 默认显示鼠标、耳机、手柄和键盘，空数组表示全部关闭 |
 | `include_other_peripherals` | false | 旧开关，与 `enabled_kinds` 保持同步 |
-| `show_every_device` | true | 多设备时是否每个都画一根电量条 |
+| `show_every_device` | true | 每台在线设备显示一个托盘图标，关闭后只显示电量最低的设备 |
+| `show_mouse_runtime` | true | 在托盘弹窗里估算并显示无线鼠标剩余使用时间 |
 | `low_battery_threshold` | 20 | 低电量提醒阈值（%） |
 | `notify_low_battery` | true | 是否弹出系统通知 |
 | `devices` | `[]` | 设备名白名单，空表示自动检测 |
@@ -319,9 +325,11 @@ issue（内容已经填好了，粘贴给我就行）。
 
 最新一次读数同时写到 `%APPDATA%\BatteryTray\status.txt`，方便排查。
 
+鼠标续航根据近期耗电速度估算。程序只使用已有的轮询读数，将每只鼠标的耗电速度保存在 `%APPDATA%\BatteryTray\mouse-runtime.json`。重启后可继续使用，断开连接和长时间休眠的间隔不参与计算。改变回报率或使用强度后，估算会随新的电量变化逐渐调整。
+
 ## 自定义设备名称
 
-在**主窗口**里点击设备卡片右侧的 ✎ 图标即可改名（回车保存，Esc 取消）；在**托盘浮层**里右键设备那一行，选择「重命名设备」会弹出对话框。
+在**主窗口**里点击设备卡片右侧的 ✎ 图标即可改名，按回车保存，按 Esc 取消。
 
 名称保存在 `custom_names` 里，重启后依然生效。要恢复默认名称，在改名框里清空内容即可。
 
@@ -344,7 +352,7 @@ batterytray/
 ├── card.py           # 紧凑电量行（电池内百分比、名称、状态）
 ├── art.py            # 玻璃电池与线框图标的 Pillow 绘制
 ├── quickpanel.py     # 托盘竖向电量列表（含全局鼠标钩子自动收起）
-├── renamedialog.py   # 重命名对话框
+├── runtime.py        # 按鼠标估算剩余续航并保存耗电速度
 ├── settingsdialog.py # 设置窗口（设备类型、阈值、轮询间隔）
 ├── mousesettingsdialog.py # 鼠标设置窗口（DPI、回报率、挡位、改键）
 ├── diagnostics.py    # 诊断报告（每个驱动读到了什么）

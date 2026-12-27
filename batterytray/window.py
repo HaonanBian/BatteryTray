@@ -366,7 +366,9 @@ class BatteryWindow(tk.Tk):
         self._cards.clear()
 
         # The popup shows the same readings.
-        self.quick_panel.set_devices(devices)
+        config = getattr(self.app, "config", None)
+        self.quick_panel.set_devices(
+            devices, show_runtime=getattr(config, "show_mouse_runtime", True))
 
         if not devices:
             # The cards use the grid, so the placeholder has to use it too.
@@ -548,6 +550,10 @@ class BatteryWindow(tk.Tk):
             return
 
         self.app.apply_config(new_config)
+        if new_config.show_mouse_runtime != config.show_mouse_runtime:
+            # Apply the toggle to cached readings without waiting for HID.
+            self.quick_panel.set_devices(
+                self.app.devices, show_runtime=new_config.show_mouse_runtime)
 
     def open_update_check(self) -> None:
         """Shows the window that looks for a newer release.

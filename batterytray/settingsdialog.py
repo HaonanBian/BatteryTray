@@ -188,6 +188,7 @@ class SettingsDialog(tk.Toplevel):
         self._autostart = config.autostart
         self._devices = list(config.devices)
         self._custom_names = dict(config.custom_names)
+        self._skipped_version = config.skipped_version
 
         self.title("BatteryTray 设置")
         self.configure(bg=BG)
@@ -195,7 +196,8 @@ class SettingsDialog(tk.Toplevel):
         # the heading and the buttons readable, the canvas scrolls the rest.
         self.resizable(True, True)
         self.minsize(scale_pixels(420, dpi), scale_pixels(340, dpi))
-        self.geometry(f"{scale_pixels(640, dpi)}x{scale_pixels(600, dpi)}")
+        # Leave room for both columns even when the scrollbar is visible.
+        self.geometry(f"{scale_pixels(680, dpi)}x{scale_pixels(600, dpi)}")
         prepare_dialog(self, master)
 
         self._gap = scale_pixels(12, dpi)
@@ -454,6 +456,8 @@ class SettingsDialog(tk.Toplevel):
         self.every_var = tk.BooleanVar(value=config.show_every_device)
         self._check(self._row(card, first=True), "显示所有设备的电量",
                     self.every_var)
+        self.runtime_var = tk.BooleanVar(value=config.show_mouse_runtime)
+        self._check(self._row(card), "显示鼠标剩余续航", self.runtime_var)
         self.disconnected_var = tk.BooleanVar(value=config.hide_disconnected)
         self._check(
             self._row(card), "隐藏未连接和没有电量的设备",
@@ -683,6 +687,7 @@ class SettingsDialog(tk.Toplevel):
         new_config = Config(
             poll_interval=self._clamped_interval(),
             show_every_device=self.every_var.get(),
+            show_mouse_runtime=self.runtime_var.get(),
             tray_theme=chosen,
             hide_disconnected=self.disconnected_var.get(),
             low_battery_threshold=self._clamped_threshold(),
@@ -691,6 +696,7 @@ class SettingsDialog(tk.Toplevel):
             autostart=self._autostart,
             devices=self._devices,
             custom_names=dict(self._custom_names),
+            skipped_version=self._skipped_version,
         )
         new_config.set_enabled_kinds(
             [kind for kind, var in self.kind_vars.items() if var.get()])

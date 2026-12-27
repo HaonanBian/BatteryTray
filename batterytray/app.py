@@ -18,6 +18,7 @@ from .config import Config, config_dir
 from .drivers import (asusmouse, bluetooth, hidvendor, hidsupport, logitech,
                       razer, vendor2, xbox)
 from .icon import DeviceState, build_device_icon
+from .runtime import RuntimeEstimator
 from . import update
 from .update import UpdateError, check_for_update
 
@@ -70,6 +71,7 @@ class Device:
     original_name: str = ""
     # ``False`` when the device is known but currently not reachable.
     connected: bool = True
+    remaining_hours: float | None = None
 
     def __post_init__(self) -> None:
         if not self.original_name:
@@ -78,6 +80,12 @@ class Device:
     @property
     def state(self) -> DeviceState:
         return DeviceState(percent=self.percent, charging=self.charging)
+
+    @property
+    def can_estimate_runtime(self) -> bool:
+        return (self.kind == KIND_MOUSE and self.connected and not self.charging
+                and self.percent is not None and 0 < self.percent <= 100
+                and self.connection not in ("USB", "有线连接"))
 
     @property
     def priority(self) -> int:
@@ -466,6 +474,7 @@ class TrayApp:
     def __init__(self, config: Config | None = None):
         self.config = config or Config.load()
         self.devices: list[Device] = []
+        self._runtime = RuntimeEstimator(config_dir() / "mouse-runtime.json")
         self._icons: dict[str, pystray.Icon] = {}
         self._icon_lock = threading.Lock()
         self._window = None
@@ -501,13 +510,24 @@ class TrayApp:
             getattr(self.config, "tray_theme", "system"))
         return (theme,) + tuple(
             (device.name, device.percent, device.charging, device.connected,
-             device.kind, device.connection, device.subtitle,
+             device.kind, device.connection, device.subtitle, device.remaining_hours,
              tuple(device.detail_rows))
             for device in devices)
 
     def _poll(self) -> None:
         """Reads the devices and refreshes the icon and the window."""
         devices, failures = collect_devices(self.config)
+
+        # Observe even unchanged polls so sleep and disconnection break the
+        # interval. Custom display names must not affect the learned rate.
+        # An empty poll pauses the timer without discarding learned rates.
+        mice = {self._icon_name(d): d for d in devices
+                if self.config.show_mouse_runtime and d.can_estimate_runtime}
+        hours = self._runtime.observe(
+            {key: d.percent for key, d in mice.items()},
+            time.monotonic(), self.config.poll_interval_seconds)
+        for key, device in mice.items():
+            device.remaining_hours = hours.get(key)
 
         with self._lock:
             self.devices = devices

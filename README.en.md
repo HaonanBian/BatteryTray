@@ -1,0 +1,52 @@
+# BatteryTray
+
+[中文说明](README.md) · [Download for Windows](https://github.com/HaonanBian/BatteryTray/releases/latest) · [Report a device issue](https://github.com/HaonanBian/BatteryTray/issues)
+
+Check your wireless mouse, keyboard, Bluetooth headset and game controller batteries in the Windows system tray. Keep one icon per device or just the one with the lowest charge. BatteryTray alerts you at 20% by default.
+
+![The tray popup shows a mouse at 85%, a keyboard at 52% and a headset at 74%](assets/preview-tray.png)
+
+## Get started
+
+1. Open the [latest release](https://github.com/HaonanBian/BatteryTray/releases/latest). Choose the **Setup** executable for an installer, the **portable ZIP** for a folder you can move, or the standalone **BatteryTray** executable to run it directly.
+2. Look for a ring icon near the Windows clock. If it is hidden, expand the system tray. Click any BatteryTray icon to see all connected devices.
+3. Right-click an icon to change settings. The interface is in Chinese. These menu labels will help you get started.
+
+| Menu item | What it does |
+| --- | --- |
+| 查看电量 | Show the battery list |
+| 打开主窗口 | Open the main window to see details or rename a device |
+| 立即刷新 | Check battery levels now |
+| 设置 | Choose device types and set the low-battery threshold |
+| 检查更新 | Check for updates |
+| Start with Windows | Launch automatically when you sign in |
+| 退出 | Quit BatteryTray |
+
+## Will my device work?
+
+BatteryTray reads supported USB receivers directly and uses battery information reported to Windows over Bluetooth. Support varies by model and connection.
+
+| Device | Examples and limitations |
+| --- | --- |
+| Wireless mice | Razer Viper V3 Pro, ASUS ROG Keris Wireless AimPoint, Logitech HID++ 2.0, ATK, VXE and VGN |
+| Wireless keyboards | Selected Logitech, ASUS ROG, Keychron and AULA models |
+| Headsets | Bluetooth models that report charge to Windows, including Sony WH-CH720N |
+| Game controllers | Wireless Xbox controllers report charge in steps through XInput |
+
+Selected Razer mice and the ROG Keris Wireless AimPoint also support DPI, polling rate and button settings. See the [device list in Chinese](README.md#支持的设备) for more models. If your device is missing, open **设置 → 诊断** and review the diagnostic report before sharing it in an [issue](https://github.com/HaonanBian/BatteryTray/issues).
+
+## Preview in the source version
+
+The `main` branch estimates how many hours each wireless mouse has left using recent battery readings. The estimate appears after the charge drops and disappears while the mouse charges. The v2.1.14 downloads predate this feature.
+
+![Example readings for two mice with 20 and 24 hours remaining, using simulated data](assets/preview-mouse-runtime.png)
+
+To try it, open PowerShell in a checkout of `main` on Windows with Python 3.13 installed.
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe run.py
+```
+
+BatteryTray is available under the [MIT License](LICENSE).

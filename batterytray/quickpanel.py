@@ -108,6 +108,18 @@ def pick_number_family(root: tk.Misc) -> str:
     return "TkDefaultFont"
 
 
+def _runtime_text(device) -> str:
+    if not device.can_estimate_runtime:
+        return ""
+    hours = device.remaining_hours
+    if hours is None:
+        return "正在收集电量数据…"
+    if hours < 1:
+        return "剩余不足 1 小时"
+    value = f"{hours:.1f}".removesuffix(".0") if hours < 10 else f"{hours:.0f}"
+    return f"约剩 {value} 小时"
+
+
 class DeviceRow(tk.Frame):
     """One device in the popup: ring icon, name, status and percentage."""
 
@@ -151,8 +163,11 @@ class DeviceRow(tk.Frame):
             anchor="e")
         self.percent_label.place(relx=1.0, x=-s(14), y=s(8), anchor="ne")
 
-        for widget in (self, self.icon_label, self.name_label,
-                       self.state_label, self.percent_label):
+        self.runtime_label = tk.Label(
+            self, text="", bg=PANEL_BG, fg=MUTED, font=self._status_font,
+            anchor="e")
+
+        for widget in (self, *self.winfo_children()):
             widget.bind("<Double-Button-1>", self._open_main)
             widget.bind("<Enter>", self._enter)
             widget.bind("<Leave>", self._leave)
@@ -168,16 +183,14 @@ class DeviceRow(tk.Frame):
         if self._hover:
             return
         self._hover = True
-        for widget in (self, self.icon_label, self.name_label,
-                       self.state_label, self.percent_label):
+        for widget in (self, *self.winfo_children()):
             widget.configure(bg=self._fill())
 
     def _leave(self, _event=None) -> None:
         if not self._hover:
             return
         self._hover = False
-        for widget in (self, self.icon_label, self.name_label,
-                       self.state_label, self.percent_label):
+        for widget in (self, *self.winfo_children()):
             widget.configure(bg=PANEL_BG)
 
     # ------------------------------------------------------------------
@@ -192,7 +205,7 @@ class DeviceRow(tk.Frame):
     # Content
     # ------------------------------------------------------------------
 
-    def update(self, device) -> None:
+    def update(self, device, *, show_runtime: bool = True) -> None:
         """Refreshes the row with a new reading."""
         self._original_name = getattr(device, "original_name", device.name)
         self._full_name = device.name
@@ -230,6 +243,21 @@ class DeviceRow(tk.Frame):
             text, state_color = device.subtitle, MUTED
         self.state_label.configure(text=text, fg=state_color)
         self._clip_name()
+        self._set_runtime(_runtime_text(device) if show_runtime else "")
+
+    def _set_runtime(self, text: str) -> None:
+        """Align with the visible name's right edge, leaving the connection in place."""
+        self.runtime_label.configure(text=text)
+        if not text:
+            self.runtime_label.place_forget()
+            return
+        # A short custom name may not span both labels. In that case put
+        # the estimate just after the connection with a little space.
+        width = max(self.name_label.winfo_reqwidth(),
+                    self.state_label.winfo_reqwidth() + scale_pixels(12, self.dpi)
+                    + self.runtime_label.winfo_reqwidth())
+        self.runtime_label.place(x=scale_pixels(58, self.dpi) + width,
+                                 y=scale_pixels(31, self.dpi), anchor="ne")
 
     def destroy(self) -> None:
         """Releases the icon before the row itself goes away.
@@ -295,7 +323,7 @@ class QuickPanel(tk.Toplevel):
     # Content
     # ------------------------------------------------------------------
 
-    def set_devices(self, devices: list) -> None:
+    def set_devices(self, devices: list, *, show_runtime: bool = True) -> None:
         """Rebuilds one row per connected device."""
         devices = [d for d in devices if getattr(d, "connected", True)]
 
@@ -315,7 +343,7 @@ class QuickPanel(tk.Toplevel):
         for index, device in enumerate(devices):
             row = DeviceRow(self.rows_frame, self.family, self.number_family,
                             self.dpi, on_open=self.on_open)
-            row.update(device)
+            row.update(device, show_runtime=show_runtime)
             row.pack(fill="x")
             self._rows.append(row)
             if index < len(devices) - 1:
@@ -393,6 +421,12 @@ class QuickPanel(tk.Toplevel):
         self._visible = False
         self._watcher.stop()
         self.withdraw()
+
+    def destroy(self) -> None:
+        # The parent can be destroyed while the panel is still open.
+        # Unhook before Windows can call a collected ctypes callback.
+        self.hide()
+        super().destroy()
 
     def toggle(self) -> None:
         if self._visible:
