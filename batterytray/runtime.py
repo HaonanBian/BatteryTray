@@ -1,14 +1,15 @@
-"""Estimate mouse usage hours from the existing battery polls.
+"""Estimate device usage hours from the existing battery polls.
 
 Inspired by BrimDeck's DeviceBatteryPace (Apache-2.0):
 https://github.com/MoFeng2223/BrimDeck/blob/3c2494d965315427f25feaa84560073f6a4c19d6/src/BrimDeck.Core/DeviceBatteryPace.cs
 Only discharge speeds survive a restart. An interval is timed only while
-the polling thread keeps seeing the mouse.
+the polling thread keeps seeing the device.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Set
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,7 +23,7 @@ class _Session:
 
 
 class RuntimeEstimator:
-    """One independent discharge history per mouse, owned by the poll loop."""
+    """One independent discharge history per device, owned by the poll loop."""
 
     def __init__(self, path: Path):
         self._path = path
@@ -32,8 +33,9 @@ class RuntimeEstimator:
         self._load()
 
     def observe(self, levels: dict[str, int], now: float,
-                poll_interval: int) -> dict[str, float]:
-        """Return hours left for mice with a usable rate. Times are in seconds."""
+                poll_interval: int, *,
+                stepped: Set[str] = frozenset()) -> dict[str, float]:
+        """Return hours left for devices with a usable rate. Times are in seconds."""
         # Allow for slow polls. A fixed two-minute timeout would discard
         # every interval with BatteryTray's default three-minute poll.
         max_gap = max(120, 1.5 * poll_interval)
@@ -42,9 +44,15 @@ class RuntimeEstimator:
         changed = False
         for key, level in levels.items():
             session = self._sessions.get(key)
+            # Some peripherals only report a few levels (e.g. XInput
+            # full -> medium). Require five minutes of continuous observation
+            # before trusting such a step, even after the first interval.
+            large_step = (key in stepped and session is not None
+                          and now - session.since >= 300)
+            max_drop = 50 if large_step else 10
             if (session is None or not 0 <= now - session.last_seen <= max_gap
-                    or level > session.lowest + 1 or session.lowest - level > 10):
-                # A recharge, a battery swap or a large step on a coarse meter.
+                    or level > session.lowest + 1 or session.lowest - level > max_drop):
+                # A missed poll, a recharge or a battery swap.
                 session = _Session(level, now, now)
             elif level < session.lowest:
                 elapsed = now - session.since
@@ -71,7 +79,7 @@ class RuntimeEstimator:
                 if 0 < hours <= 60 * 24:
                     estimates[key] = hours
 
-        # Missing, charging and disconnected mice end their current interval.
+        # Missing, charging and disconnected devices end their current interval.
         self._sessions = sessions
         if changed:
             self._save()

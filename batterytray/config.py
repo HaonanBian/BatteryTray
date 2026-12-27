@@ -74,7 +74,8 @@ class Config:
     # The version the user chose to skip. The check still runs when asked,
     # but a skipped version is reported as up to date instead of nagging.
     skipped_version: str = ""
-    # Estimate remaining wireless mouse hours in the tray popup.
+    # Estimate remaining wireless device hours in the tray popup. The field
+    # name stays for compatibility with existing config files.
     show_mouse_runtime: bool = True
 
     @classmethod

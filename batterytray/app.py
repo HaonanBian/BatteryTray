@@ -1,4 +1,4 @@
-"""Windows tray application that shows mouse and headset battery levels.
+"""Windows tray application that shows peripheral battery levels.
 
 Runs as a single instance, polls every supported device on a timer, and shows
 the result as a battery icon in the notification area.
@@ -83,7 +83,7 @@ class Device:
 
     @property
     def can_estimate_runtime(self) -> bool:
-        return (self.kind == KIND_MOUSE and self.connected and not self.charging
+        return (self.connected and not self.charging
                 and self.percent is not None and 0 < self.percent <= 100
                 and self.connection not in ("USB", "有线连接"))
 
@@ -202,10 +202,13 @@ def _collect_devices_inner(config: Config, devices: list[Device],
         # The same peripheral can be found by two drivers, e.g. when it is
         # reachable over both a 2.4G receiver and a cable. The first
         # reading that arrives is the one that is shown, because the
-        # dedicated HID driver gives the live value.
+        # dedicated HID driver gives the live value. Two Bluetooth devices
+        # of the same model can share a name but have distinct addresses.
         for device in found:
             base = _base_name(device.name).casefold()
             if any(d.kind == device.kind
+                   and (not d.address or not device.address
+                        or d.address == device.address)
                    and _base_name(d.name).casefold() in base
                    for d in devices):
                 continue
@@ -328,6 +331,7 @@ def _read_xbox() -> list[Device]:
     no Bluetooth node, so XInput is the only source for it.
     """
     found: list[Device] = []
+    connections = {True: "无线连接", False: "有线连接", None: "已连接"}
     for pad in xbox.read_devices():
         found.append(Device(
             name=pad.name,
@@ -335,7 +339,7 @@ def _read_xbox() -> list[Device]:
             charging=pad.charging,
             kind=KIND_CONTROLLER,
             connected=pad.connected,
-            connection="无线连接" if pad.wireless else "有线连接",
+            connection=connections[pad.wireless],
         ))
     return found
 
@@ -474,6 +478,9 @@ class TrayApp:
     def __init__(self, config: Config | None = None):
         self.config = config or Config.load()
         self.devices: list[Device] = []
+        # Keep the old filename so existing mouse pace history remains
+        # available after the estimate expands to keyboards, headsets and
+        # controllers. The keys already include the device kind and address.
         self._runtime = RuntimeEstimator(config_dir() / "mouse-runtime.json")
         self._icons: dict[str, pystray.Icon] = {}
         self._icon_lock = threading.Lock()
@@ -509,7 +516,7 @@ class TrayApp:
         theme = effective_tray_theme(
             getattr(self.config, "tray_theme", "system"))
         return (theme,) + tuple(
-            (device.name, device.percent, device.charging, device.connected,
+            (device.name, device.address, device.percent, device.charging, device.connected,
              device.kind, device.connection, device.subtitle, device.remaining_hours,
              tuple(device.detail_rows))
             for device in devices)
@@ -521,12 +528,13 @@ class TrayApp:
         # Observe even unchanged polls so sleep and disconnection break the
         # interval. Custom display names must not affect the learned rate.
         # An empty poll pauses the timer without discarding learned rates.
-        mice = {self._icon_name(d): d for d in devices
-                if self.config.show_mouse_runtime and d.can_estimate_runtime}
+        estimatable = {self._icon_name(d): d for d in devices
+                       if self.config.show_mouse_runtime and d.can_estimate_runtime}
         hours = self._runtime.observe(
-            {key: d.percent for key, d in mice.items()},
-            time.monotonic(), self.config.poll_interval_seconds)
-        for key, device in mice.items():
+            {key: d.percent for key, d in estimatable.items()},
+            time.monotonic(), self.config.poll_interval_seconds,
+            stepped={key for key, d in estimatable.items() if d.kind != KIND_MOUSE})
+        for key, device in estimatable.items():
             device.remaining_hours = hours.get(key)
 
         with self._lock:

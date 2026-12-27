@@ -1913,7 +1913,7 @@ def test_the_xbox_controller_is_found_through_xinput():
     devices = xbox.read_devices()
     for device in devices:
         assert device.connected
-        assert device.percent is None or 1 <= device.percent <= 100
+        assert device.percent is None or 0 <= device.percent <= 100
 
 
 def test_the_windows_use_one_palette():
@@ -2665,12 +2665,33 @@ def test_the_xinput_driver_answers_without_a_controller():
         assert device.percent is None or 0 <= device.percent <= 100
 
 
-def test_a_controller_on_a_cable_has_no_battery_level():
-    """A controller without a battery must not show a made up level."""
-    assert xbox._battery_percent(xbox.BATTERY_STATE_FULL) == 100
-    assert xbox._battery_percent(xbox.BATTERY_STATE_CHARGING) == 100
-    assert xbox._battery_percent(xbox.BATTERY_STATE_UNKNOWN) is None
-    assert xbox._battery_percent(xbox.BATTERY_STATE_NOT_CHARGING) is None
+def test_xinput_runtime_uses_battery_levels_and_skips_disconnected_slots(
+        monkeypatch):
+    from types import SimpleNamespace
+    from batterytray.app import _read_xbox
+
+    # Raw XInput bytes (battery type, level), independent of driver constants.
+    readings = [(0, 0), (1, 3), (2, 3), (3, 1)]
+
+    def battery(index, device_type, out):
+        assert device_type == 0
+        out._obj.BatteryType, out._obj.BatteryLevel = readings[index]
+        return 0
+
+    dll = SimpleNamespace(XInputGetState=lambda index, out: 0,
+                          XInputGetBatteryInformation=battery)
+    monkeypatch.setattr(xbox, "_load_xinput", lambda: dll)
+    wired, full, low = _read_xbox()
+    assert wired.connection == "有线连接" and wired.percent is None
+    assert not wired.can_estimate_runtime
+    assert full.percent == 100 and full.can_estimate_runtime
+    assert low.percent == 20 and not low.charging and low.can_estimate_runtime
+
+    readings[:] = [(255, 3), (2, 2), (3, 0), (2, 255)]
+    unknown, medium, empty, invalid = _read_xbox()
+    assert unknown.percent is None and invalid.percent is None
+    assert medium.percent == 50 and medium.can_estimate_runtime
+    assert empty.percent == 0 and not empty.can_estimate_runtime
 
 
 def test_the_tooltip_marks_disconnected_devices():
@@ -2848,7 +2869,7 @@ def test_the_startup_target_quotes_the_script_when_running_from_source(monkeypat
 
 
 # --------------------------------------------------------------------------
-# Mouse runtime estimates
+# Wireless device runtime estimates
 # --------------------------------------------------------------------------
 
 
@@ -2950,6 +2971,78 @@ def test_mouse_runtime_poll_tracks_unchanged_levels_and_renames(tmp_path, monkey
     tray._poll()
     assert mouse.remaining_hours == 15
     assert path.read_bytes() == saved
+
+
+def test_device_runtime_poll_estimates_all_supported_wireless_kinds(
+        tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from batterytray import app
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    tray = app.TrayApp(Config(poll_interval=600,
+                              notify_low_battery=False))
+    current = []
+    monkeypatch.setattr(app, "collect_devices", lambda config: (current, []))
+    now = 0
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(tray, "_write_status", lambda *args: None)
+
+    kinds = ("mouse", "headset", "controller", "keyboard")
+    for levels in [(81, 90, 100, 100), (80, 80, 50, 75)]:
+        current[:] = [Device(kind.title(), level, kind=kind, connection="无线连接")
+                      for kind, level in zip(kinds, levels)]
+        tray._poll()
+        now += 600
+
+    assert [device.remaining_hours for device in current] == pytest.approx(
+        [80 / 6, 8 / 6, 1 / 6, 3 / 6])
+
+
+def test_device_runtime_does_not_learn_from_sudden_or_interrupted_steps(tmp_path):
+    runtime = RuntimeEstimator(tmp_path / "pace.json")
+
+    def reading(at, level):
+        return runtime.observe({"pad": level, "mouse": level}, at, 600,
+                               stepped={"pad"})
+
+    assert reading(0, 100) == {}
+    assert reading(60, 50) == {}     # Too little observation time.
+    assert reading(660, 100) == {}   # Recharge.
+    assert reading(3000, 50) == {}   # A gap is not usage.
+    assert reading(3600, 100) == {}
+    assert reading(4200, 20) == {}   # Skipped several levels.
+    assert reading(4800, 100) == {}
+    assert reading(5400, 50) == pytest.approx({"pad": 1 / 6})
+    assert reading(6000, 20) == pytest.approx({"pad": 1 / 9})
+
+
+def test_device_runtime_keeps_same_model_bluetooth_controllers_separate(
+        tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from batterytray import app
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    readings = []
+    _only_bluetooth(monkeypatch, readings)
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: now,
+                                                    strftime=time.strftime))
+    config = Config(poll_interval=600, notify_low_battery=False)
+    tray = app.TrayApp(config)
+
+    def poll(levels):
+        readings[:] = [bluetooth.BluetoothDevice(
+            "Xbox Wireless Controller", f"00:00:00:00:00:0{i}", level, "controller")
+            for i, level in enumerate(levels)]
+        tray._poll()
+        return {d.address[-1]: d.remaining_hours for d in tray.devices}
+
+    now = 0
+    assert poll([100, 90]) == {"0": None, "1": None}
+    now = 600
+    assert poll([75, 80]) == pytest.approx({"0": 0.5, "1": 8 / 6})
+    now = 1200
+    tray = app.TrayApp(config)
+    assert poll([75, 80]) == pytest.approx({"0": 0.5, "1": 8 / 6})
 
 
 # --------------------------------------------------------------------------
@@ -3463,7 +3556,8 @@ def test_quick_panel_mouse_runtime_shares_connection_line(gui_window):
             row.destroy()
 
 
-def test_quick_panel_mouse_runtime_only_for_discharging_mice(gui_window):
+def test_quick_panel_device_runtime_only_for_discharging_wireless_devices(
+        gui_window):
     from batterytray.quickpanel import DeviceRow
 
     row = DeviceRow(gui_window, gui_window.family, "Segoe UI", 96)
@@ -3476,9 +3570,17 @@ def test_quick_panel_mouse_runtime_only_for_discharging_mice(gui_window):
                        Device("Mouse", 60, kind="mouse", connection="USB"),
                        Device("Mouse", 50, kind="mouse", connection="有线连接"),
                        Device("Mouse", None, kind="mouse"),
-                       Device("Mouse", 0, kind="mouse"),
-                       Device("Headset", 22, kind="headset"),
-                       Device("Keyboard", 80, kind="keyboard")]:
+                       Device("Mouse", 0, kind="mouse")]:
+            row.update(device)
+            assert row.runtime_label.cget("text") == ""
+        for kind in ("headset", "controller", "keyboard"):
+            device = Device(kind.title(), 60, kind=kind, connection="无线连接")
+            row.update(device)
+            assert row.runtime_label.cget("text") == "正在收集电量数据…"
+            device.remaining_hours = 12
+            row.update(device)
+            assert row.runtime_label.cget("text") == "约剩 12 小时"
+            device.charging = True
             row.update(device)
             assert row.runtime_label.cget("text") == ""
     finally:
@@ -4179,7 +4281,7 @@ def test_mouse_runtime_setting_saves_and_updates_the_popup_immediately(
     monkeypatch.setattr(gui_window, "app", tray)
     tray.devices = [Device("Mouse", 60, kind="mouse", connection="2.4GHz 无线",
                            remaining_hours=20),
-                    Device("Other", 70, kind="mouse", connection="2.4G")]
+                    Device("Xbox", 70, kind="controller", connection="蓝牙连接")]
 
     def toggle(master, config, family, dpi):
         dialog = settingsdialog.SettingsDialog(master, config, family, dpi)
