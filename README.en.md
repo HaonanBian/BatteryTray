@@ -35,13 +35,15 @@ BatteryTray reads supported USB receivers directly and uses battery information 
 
 Selected Razer mice and the ROG Keris Wireless AimPoint also support DPI, polling rate and button settings. See the [device list in Chinese](README.md#支持的设备) for more models. If your device is missing, open **设置 → 诊断** and review the diagnostic report before sharing it in an [issue](https://github.com/HaonanBian/BatteryTray/issues).
 
-## Preview in the source version
+## How long will my mouse battery last?
 
-The `main` branch estimates how many hours each wireless mouse has left using recent battery readings. The estimate appears after the charge drops and disappears while the mouse charges. The v2.1.14 downloads predate this feature.
+Starting with v2.1.15, click a tray icon to see how many hours each wireless mouse has left. BatteryTray needs to observe a drop in charge before it can estimate the time remaining. It hides the estimate while the mouse charges.
 
 ![Example readings for two mice with 20 and 24 hours remaining, using simulated data](assets/preview-mouse-runtime.png)
 
-To try it, open PowerShell in a checkout of `main` on Windows with Python 3.13 installed.
+## Run from source
+
+Open PowerShell in the project folder on Windows with Python 3.13 installed.
 
 ```powershell
 py -3.13 -m venv .venv

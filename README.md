@@ -12,16 +12,16 @@ Check the battery levels of wireless mice, keyboards, Bluetooth headsets and gam
 
 | 版本 | 文件 | 说明 |
 |------|------|------|
-| **安装版（推荐）** | [`BatteryTray-Setup-2.1.14.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.1.14/BatteryTray-Setup-2.1.14.exe) | 带安装向导，装完自带开始菜单快捷方式和卸载程序 |
-| **便携版** | [`BatteryTray-2.1.14-portable.zip`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.1.14/BatteryTray-2.1.14-portable.zip) | 解压即用，免安装 |
+| **安装版（推荐）** | [`BatteryTray-Setup-2.1.15.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.1.15/BatteryTray-Setup-2.1.15.exe) | 带安装向导，装完自带开始菜单快捷方式和卸载程序 |
+| **便携版** | [`BatteryTray-2.1.15-portable.zip`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.1.15/BatteryTray-2.1.15-portable.zip) | 解压即用，免安装 |
 
-> 免安装用户也可以直接下载 [`BatteryTray-2.1.14.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.1.14/BatteryTray-2.1.14.exe)（单文件版，双击即运行）。
+> 免安装用户也可以直接下载 [`BatteryTray-2.1.15.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.1.15/BatteryTray-2.1.15.exe)（单文件版，双击即运行）。
 >
 > 旧版本见 [Releases](https://github.com/HaonanBian/BatteryTray/releases)。
 
 ### 无线鼠标还能用多久？
 
-**源码预览** · [从 `main` 分支运行](#从源码运行)即可体验。上方的 v2.1.14 下载包尚未包含此功能。
+**v2.1.15 新增** · 点击托盘图标就能查看每只无线鼠标的预计剩余续航。旧版用户可在「检查更新」中选择「下载更新」。
 
 BatteryTray 根据每只鼠标最近的耗电速度，估算剩余使用时间。首次使用需要等电量下降，充电时会隐藏估算。下图使用模拟读数。
 
@@ -35,7 +35,7 @@ BatteryTray 根据每只鼠标最近的耗电速度，估算剩余使用时间�
 - 通过 Windows 蓝牙协议栈读取**蓝牙耳机**电量
 - **每台在线设备一个托盘图标**：鼠标 / 键盘 / 耳机轮廓，外面一圈环形电量表；**圆环颜色和电量颜色一致**（绿色充足、橙色中等、红色低电、蓝色充电）
 - **左键点击托盘图标**弹出竖排列表：每行是**托盘同款环形图标 + 设备名 + 精确百分比**，点别处自动收起
-- **鼠标剩余续航（源码预览）**显示在连接方式右侧。首次使用时显示「正在收集电量数据…」，观察到足够的电量下降后显示「约剩 24 小时」等估算值。
+- **鼠标剩余续航**显示在连接方式右侧。首次使用时显示「正在收集电量数据…」，观察到足够的电量下降后显示「约剩 24 小时」等估算值。
 - **右键菜单**提供查看电量、打开主窗口、立即刷新、设置、检查更新、开机自启、打开启动文件夹和退出。
 - **主窗口**为紧凑电量行：**电池图标里直接显示百分比**，后面是设备名，支持**自定义设备名称**
 - **单实例运行**（命名互斥量），重复点击托盘不会堆叠
