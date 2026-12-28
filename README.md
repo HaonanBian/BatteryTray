@@ -10,20 +10,22 @@ Check the battery levels of wireless mice, keyboards, Bluetooth headsets and gam
 
 ## 📥 下载
 
-**v2.2.0 已发布**。点击托盘图标，查看鼠标、键盘、耳机和手柄各自的预计剩余续航。已安装旧版的用户可以右键点击托盘图标，选择「检查更新」。
+**v2.3.0 已发布**。点击托盘图标，就能看到设备还能用多久。充电时，同一位置会显示预计还要多久充满。已安装旧版的用户可以右键点击托盘图标，选择「检查更新」。
 
 | 版本 | 文件 | 说明 |
 |------|------|------|
-| **安装版（推荐）** | [`BatteryTray-Setup-2.2.0.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.2.0/BatteryTray-Setup-2.2.0.exe) | 带安装向导，装完自带开始菜单快捷方式和卸载程序 |
-| **便携版** | [`BatteryTray-2.2.0-portable.zip`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.2.0/BatteryTray-2.2.0-portable.zip) | 解压即用，免安装 |
+| **安装版（推荐）** | [`BatteryTray-Setup-2.3.0.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.0/BatteryTray-Setup-2.3.0.exe) | 带安装向导，装完自带开始菜单快捷方式和卸载程序 |
+| **便携版** | [`BatteryTray-2.3.0-portable.zip`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.0/BatteryTray-2.3.0-portable.zip) | 解压即用，免安装 |
 
-> 免安装用户也可以直接下载 [`BatteryTray-2.2.0.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.2.0/BatteryTray-2.2.0.exe)（单文件版，双击即运行）。
+> 免安装用户也可以直接下载 [`BatteryTray-2.3.0.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.0/BatteryTray-2.3.0.exe)（单文件版，双击即运行）。
 >
 > 旧版本见 [Releases](https://github.com/HaonanBian/BatteryTray/releases)。
 
-### 我的无线设备还能用多久？
+### 还能用多久？多久能充满？
 
 点击托盘图标，在每台设备的连接方式旁查看预计剩余时间。首次使用时会显示「正在收集电量数据…」。程序需要先观察到电量下降，才能按这台设备的耗电速度估算小时数。
+
+设备报告正在充电时，同一位置会先显示「正在收集充电数据…」，有足够记录后显示「约 45 分钟充满」或「约 1 小时 15 分钟充满」。充电读数到 100% 时显示「已充满」。通过 USB 线充电时，设备也需要同时报告充电状态和电量。充电和耗电速度分开记录，接近满电时充电可能变慢，预计时间也会随之调整。
 
 有些手柄和耳机只按档位报告电量，可能要等较长时间才能看到第一次估算，结果也会比较粗略。下图是 v2.2.0 的托盘弹窗，使用模拟读数。
 
@@ -37,7 +39,7 @@ Check the battery levels of wireless mice, keyboards, Bluetooth headsets and gam
 - 通过 Windows 蓝牙协议栈读取**蓝牙耳机**电量
 - **每台在线设备一个托盘图标**：鼠标 / 键盘 / 耳机轮廓，外面一圈环形电量表；**圆环颜色和电量颜色一致**（绿色充足、橙色中等、红色低电、蓝色充电）
 - **左键点击托盘图标**弹出竖排列表：每行是**托盘同款环形图标 + 设备名 + 精确百分比**，点别处自动收起
-- **设备剩余续航**支持无线鼠标、键盘、耳机和手柄。观察到足够的电量下降后显示「约剩 24 小时」等估算值。设备报告正在充电、有线连接、断开连接或没有有效电量时隐藏。
+- **剩余续航与预计充满时间**共用托盘弹窗中的一处位置。无线鼠标、键盘、耳机和手柄在放电时显示剩余续航，报告充电时切换到预计充满时间。断开连接或没有有效电量时隐藏估算。
 - **右键菜单**提供查看电量、打开主窗口、立即刷新、设置、检查更新、开机自启、打开启动文件夹和退出。
 - **主窗口**为紧凑电量行：**电池图标里直接显示百分比**，后面是设备名，支持**自定义设备名称**
 - **单实例运行**（命名互斥量），重复点击托盘不会堆叠
@@ -264,7 +266,7 @@ VXE V75 Pro 键盘例外：它使用 `320F:5088` 的 `0xFF1C` 厂商集合，请
 | 启用低电量通知 | 关闭后不再弹系统通知 |
 | 轮询间隔（秒） | 范围 15–3600 |
 | 托盘图标显示所有设备的电量 | 关闭则只画电量最低的那台 |
-| 显示设备剩余续航 | 默认开启。在「托盘图标」下取消勾选并保存，会隐藏预计小时数和采集提示，暂停估算并保留已有记录。 |
+| 显示剩余续航和预计充满时间 | 默认开启。在「托盘图标」下取消勾选并保存，会隐藏两种估算和采集提示，暂停学习并保留已有记录。v2.2.0 中此项名为「显示设备剩余续航」。 |
 
 保存后立即生效并写入配置文件。
 
@@ -319,7 +321,7 @@ issue（内容已经填好了，粘贴给我就行）。
 | `enabled_kinds` | `null` | `null` 默认显示鼠标、耳机、手柄和键盘，空数组表示全部关闭 |
 | `include_other_peripherals` | false | 旧开关，与 `enabled_kinds` 保持同步 |
 | `show_every_device` | true | 每台在线设备显示一个托盘图标，关闭后只显示电量最低的设备 |
-| `show_mouse_runtime` | true | 在托盘弹窗里估算并显示无线设备剩余使用时间，字段名为兼容旧配置保留 |
+| `show_mouse_runtime` | true | 在托盘弹窗里显示剩余续航或预计充满时间，字段名为兼容旧配置保留 |
 | `low_battery_threshold` | 20 | 低电量提醒阈值（%） |
 | `notify_low_battery` | true | 是否弹出系统通知 |
 | `devices` | `[]` | 设备名白名单，空表示自动检测 |
@@ -327,7 +329,7 @@ issue（内容已经填好了，粘贴给我就行）。
 
 最新一次读数同时写到 `%APPDATA%\BatteryTray\status.txt`，方便排查。
 
-设备续航根据近期耗电速度估算。程序只使用已有的轮询读数，将每台设备的耗电速度保存在 `%APPDATA%\BatteryTray\mouse-runtime.json`。重启后可继续使用，断开连接和长时间休眠的间隔不参与计算。改变使用强度后，估算会随新的电量变化逐渐调整。这个文件名为兼容旧版本保留，里面也会保存键盘、耳机和手柄的记录。
+程序只使用已有的轮询读数，按设备分别记录充电和耗电速度，保存在 `%APPDATA%\BatteryTray\mouse-runtime.json`。重启后可继续使用，断开连接和长时间休眠的间隔不参与计算。充满时间按当前还差的电量和近期充电速度估算。更换充电器或接近满电时，速度可能变化，估算会随新读数调整。
 
 ## 自定义设备名称
 
@@ -354,7 +356,7 @@ batterytray/
 ├── card.py           # 紧凑电量行（电池内百分比、名称、状态）
 ├── art.py            # 玻璃电池与线框图标的 Pillow 绘制
 ├── quickpanel.py     # 托盘竖向电量列表（含全局鼠标钩子自动收起）
-├── runtime.py        # 按设备估算剩余续航并保存耗电速度
+├── runtime.py        # 按设备估算剩余续航和充满时间
 ├── settingsdialog.py # 设置窗口（设备类型、阈值、轮询间隔）
 ├── mousesettingsdialog.py # 鼠标设置窗口（DPI、回报率、挡位、改键）
 ├── diagnostics.py    # 诊断报告（每个驱动读到了什么）

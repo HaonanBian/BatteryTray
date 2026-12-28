@@ -1,9 +1,9 @@
-"""Estimate device usage hours from the existing battery polls.
+"""Estimate time left on battery or until full from existing polls.
 
 Inspired by BrimDeck's DeviceBatteryPace (Apache-2.0):
 https://github.com/MoFeng2223/BrimDeck/blob/3c2494d965315427f25feaa84560073f6a4c19d6/src/BrimDeck.Core/DeviceBatteryPace.cs
-Only discharge speeds survive a restart. An interval is timed only while
-the polling thread keeps seeing the device.
+Only speeds survive a restart. An interval is timed only while the polling
+thread keeps seeing the device.
 """
 
 from __future__ import annotations
@@ -20,10 +20,11 @@ class _Session:
     last_seen: float
     since: float
     saw_drop: bool = False
+    pending_points: int = 0
 
 
 class RuntimeEstimator:
-    """One independent discharge history per device, owned by the poll loop."""
+    """Independent charge and discharge histories, owned by the poll loop."""
 
     def __init__(self, path: Path):
         self._path = path
@@ -34,52 +35,67 @@ class RuntimeEstimator:
 
     def observe(self, levels: dict[str, int], now: float,
                 poll_interval: int, *,
+                charging: Set[str] = frozenset(),
                 stepped: Set[str] = frozenset()) -> dict[str, float]:
-        """Return hours left for devices with a usable rate. Times are in seconds."""
+        """Return hours to full or empty. Poll timestamps and intervals are seconds."""
         # Allow for slow polls. A fixed two-minute timeout would discard
         # every interval with BatteryTray's default three-minute poll.
         max_gap = max(120, 1.5 * poll_interval)
         sessions = {}
         estimates = {}
         changed = False
-        for key, level in levels.items():
+        for device_id, level in levels.items():
+            # Both modes count down. Keep the original tray IDs for discharge
+            # so older profiles keep their estimates after upgrading.
+            filling = device_id in charging
+            key = f"charge:{device_id}" if filling else device_id
+            if filling:
+                level = 100 - level
             session = self._sessions.get(key)
             # Some peripherals only report a few levels (e.g. XInput
             # full -> medium). Require five minutes of continuous observation
             # before trusting such a step, even after the first interval.
-            large_step = (key in stepped and session is not None
+            large_step = ((filling or device_id in stepped) and session is not None
                           and now - session.since >= 300)
             max_drop = 50 if large_step else 10
             if (session is None or not 0 <= now - session.last_seen <= max_gap
                     or level > session.lowest + 1 or session.lowest - level > max_drop):
-                # A missed poll, a recharge or a battery swap.
+                # A missed poll, a reversal or a battery swap.
                 session = _Session(level, now, now)
             elif level < session.lowest:
                 elapsed = now - session.since
-                seconds = elapsed / (session.lowest - level)
+                moved = session.pending_points + session.lowest - level
+                seconds = elapsed / moved
                 if session.saw_drop and elapsed >= 60:
                     # Average time per point, so a single short interval
-                    # cannot suddenly multiply the apparent discharge rate.
+                    # cannot suddenly multiply the apparent rate.
                     old = self._learned.get(key, seconds)
                     self._learned[key] = old + 0.25 * (seconds - old)
                     self._initial.pop(key, None)
                     changed = True
-                elif not session.saw_drop and elapsed >= 300 and key not in self._learned:
+                elif (not session.saw_drop and elapsed >= (120 if filling else 300)
+                      and key not in self._learned):
                     # We may have started partway through the first point.
                     # Replace this approximation after the first full interval.
                     self._initial[key] = seconds
                     changed = True
-                session = _Session(level, now, now, saw_drop=True)
+                # Group rapid rises until we see a new high after a minute.
+                # An unchanged reading must never finish a timed interval.
+                if filling and session.saw_drop and elapsed < 60:
+                    session.pending_points = moved
+                    session.lowest = level
+                else:
+                    session = _Session(level, now, now, saw_drop=True)
             # A one-point rebound and its return do not count as another drop.
             session.last_seen = now
             sessions[key] = session
             pace = self._learned.get(key, self._initial.get(key))
-            if pace is not None and 0 < pace <= 20 * 3600:
+            if pace is not None and 0 < pace <= (2 if filling else 20) * 3600:
                 hours = level * pace / 3600
                 if 0 < hours <= 60 * 24:
-                    estimates[key] = hours
+                    estimates[device_id] = hours
 
-        # Missing, charging and disconnected devices end their current interval.
+        # Missing devices and changes of mode end the previous interval.
         self._sessions = sessions
         if changed:
             self._save()

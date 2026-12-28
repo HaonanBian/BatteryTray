@@ -457,7 +457,7 @@ class SettingsDialog(tk.Toplevel):
         self._check(self._row(card, first=True), "显示所有设备的电量",
                     self.every_var)
         self.runtime_var = tk.BooleanVar(value=config.show_mouse_runtime)
-        self._check(self._row(card), "显示设备剩余续航", self.runtime_var)
+        self._check(self._row(card), "显示剩余续航和预计充满时间", self.runtime_var)
         self.disconnected_var = tk.BooleanVar(value=config.hide_disconnected)
         self._check(
             self._row(card), "隐藏未连接和没有电量的设备",

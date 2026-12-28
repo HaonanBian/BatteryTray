@@ -50,6 +50,8 @@ CHARGING = "#8FC3DF"
 ROW_HOVER = BG_CARD_HOVER
 
 PANEL_WIDTH = 340
+# Leave a fixed column for the percentage, including the widest 100% reading.
+TIME_RIGHT_MARGIN = 72
 ROW_HEIGHT = 58
 ICON_SIZE = 38
 
@@ -109,6 +111,17 @@ def pick_number_family(root: tk.Misc) -> str:
 
 
 def _runtime_text(device) -> str:
+    if device.can_track_charge:
+        if device.percent == 100:
+            return ""
+        if device.hours_to_full is None:
+            return "正在收集充电数据…"
+        hours, minutes = divmod(max(1, round(device.hours_to_full * 60)), 60)
+        if not hours:
+            return f"约 {minutes} 分钟充满"
+        if not minutes:
+            return f"约 {hours} 小时充满"
+        return f"约 {hours} 小时 {minutes} 分钟充满"
     if not device.can_estimate_runtime:
         return ""
     hours = device.remaining_hours
@@ -233,30 +246,32 @@ class DeviceRow(tk.Frame):
             color = FG
         self.percent_label.configure(text=value, fg=color)
 
-        if device.charging:
-            text, state_color = "充电中", CHARGING
-        elif not device.connected:
+        full = device.can_track_charge and device.percent == 100
+        if not device.connected:
             text, state_color = "未连接", MUTED
+        elif full:
+            text = device.connection if device.connection in ("USB", "有线连接") else "已连接"
+            state_color = MUTED
+        elif device.charging:
+            text, state_color = "充电中", CHARGING
         else:
             # A device without a level is still there; the line says how it
             # is connected rather than calling it missing.
             text, state_color = device.subtitle, MUTED
         self.state_label.configure(text=text, fg=state_color)
         self._clip_name()
-        self._set_runtime(_runtime_text(device) if show_runtime else "")
+        if full:
+            self._set_runtime("已充满", CHARGING)
+        else:
+            self._set_runtime(_runtime_text(device) if show_runtime else "")
 
-    def _set_runtime(self, text: str) -> None:
-        """Align with the visible name's right edge, leaving the connection in place."""
-        self.runtime_label.configure(text=text)
+    def _set_runtime(self, text: str, color: str = MUTED) -> None:
+        """Keep the last character in the same column as other rows and updates."""
+        self.runtime_label.configure(text=text, fg=color)
         if not text:
             self.runtime_label.place_forget()
             return
-        # A short custom name may not span both labels. In that case put
-        # the estimate just after the connection with a little space.
-        width = max(self.name_label.winfo_reqwidth(),
-                    self.state_label.winfo_reqwidth() + scale_pixels(12, self.dpi)
-                    + self.runtime_label.winfo_reqwidth())
-        self.runtime_label.place(x=scale_pixels(58, self.dpi) + width,
+        self.runtime_label.place(relx=1.0, x=-scale_pixels(TIME_RIGHT_MARGIN, self.dpi),
                                  y=scale_pixels(31, self.dpi), anchor="ne")
 
     def destroy(self) -> None:

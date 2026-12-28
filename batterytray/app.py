@@ -72,6 +72,7 @@ class Device:
     # ``False`` when the device is known but currently not reachable.
     connected: bool = True
     remaining_hours: float | None = None
+    hours_to_full: float | None = None
 
     def __post_init__(self) -> None:
         if not self.original_name:
@@ -86,6 +87,13 @@ class Device:
         return (self.connected and not self.charging
                 and self.percent is not None and 0 < self.percent <= 100
                 and self.connection not in ("USB", "有线连接"))
+
+    @property
+    def can_track_charge(self) -> bool:
+        # A charging cable may also carry the battery reports. Include the
+        # final reading at 100% so even a short top-up can teach a rate.
+        return (self.connected and self.charging
+                and self.percent is not None and 0 <= self.percent <= 100)
 
     @property
     def priority(self) -> int:
@@ -518,6 +526,7 @@ class TrayApp:
         return (theme,) + tuple(
             (device.name, device.address, device.percent, device.charging, device.connected,
              device.kind, device.connection, device.subtitle, device.remaining_hours,
+             device.hours_to_full,
              tuple(device.detail_rows))
             for device in devices)
 
@@ -529,13 +538,16 @@ class TrayApp:
         # interval. Custom display names must not affect the learned rate.
         # An empty poll pauses the timer without discarding learned rates.
         estimatable = {self._icon_name(d): d for d in devices
-                       if self.config.show_mouse_runtime and d.can_estimate_runtime}
+                       if self.config.show_mouse_runtime
+                       and (d.can_estimate_runtime or d.can_track_charge)}
         hours = self._runtime.observe(
             {key: d.percent for key, d in estimatable.items()},
             time.monotonic(), self.config.poll_interval_seconds,
+            charging={key for key, d in estimatable.items() if d.charging},
             stepped={key for key, d in estimatable.items() if d.kind != KIND_MOUSE})
         for key, device in estimatable.items():
-            device.remaining_hours = hours.get(key)
+            device.remaining_hours = None if device.charging else hours.get(key)
+            device.hours_to_full = hours.get(key) if device.charging else None
 
         with self._lock:
             self.devices = devices

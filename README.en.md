@@ -35,11 +35,13 @@ BatteryTray reads supported USB receivers directly and uses battery information 
 
 Selected Razer mice and the ROG Keris Wireless AimPoint also support DPI, polling rate and button settings. See the [device list in Chinese](README.md#支持的设备) for more models. If your device is missing, open **设置 → 诊断** and review the diagnostic report before sharing it in an [issue](https://github.com/HaonanBian/BatteryTray/issues).
 
-## How much battery life is left?
+## How long will the battery last, and when will it be full?
 
-Click a tray icon to see the estimated hours left for each device. [Version 2.2.0](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.2.0) extends battery life estimates from wireless mice to keyboards, headsets and controllers. Each device has its own history. BatteryTray hides the estimate when a device reports that it is charging, is wired or has no usable battery reading.
+Click a tray icon to see the estimated hours left for each device. [Version 2.2.0](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.2.0) extends battery life estimates from wireless mice to keyboards, headsets and controllers. Each device has its own history.
 
-When you see **正在收集电量数据…**, BatteryTray is waiting for enough discharge data. Some devices report only a few battery levels. For example, XInput controllers report empty, low, medium or full. The first estimate can take longer to appear and will be less precise. To hide estimates, turn off **设置 → 托盘图标 → 显示设备剩余续航**.
+**[Version 2.3.0](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.0) adds an estimate of how long it will take to fully charge each device.** When a device reports both a battery level and an active charge, the same spot shows **正在收集充电数据…** while BatteryTray learns its charging speed, then an estimate such as **约 45 分钟充满** (about 45 minutes to full). At 100% the status changes to **已充满** (fully charged). Charging and discharging rates are saved separately. Charging can slow down near full, so the estimate may change.
+
+When you see **正在收集电量数据…**, BatteryTray is waiting for enough discharge data. Some devices report only a few battery levels. For example, XInput controllers report empty, low, medium or full. The first estimate can take longer to appear and will be less precise. To hide both estimates, turn off **设置 → 托盘图标 → 显示剩余续航和预计充满时间** (called **显示设备剩余续航** in v2.2.0).
 
 ![Simulated estimates of 24 hours for a mouse, 16 for a headset, 6 for a controller and 80 for a keyboard](assets/preview-device-runtime.png)
 
