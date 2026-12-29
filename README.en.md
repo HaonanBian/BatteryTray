@@ -8,6 +8,8 @@ Check your wireless mouse, keyboard, Bluetooth headset and game controller batte
 
 ## Get started
 
+[Version 2.3.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.1) fixes battery queries for some VXE, VGN and ATK mice and improves Bluetooth headset detection. To update an existing installation, right-click the tray icon and choose **检查更新** (Check for updates).
+
 1. Open the [latest release](https://github.com/HaonanBian/BatteryTray/releases/latest). Choose the **Setup** executable for an installer, the **portable ZIP** for a folder you can move, or the standalone **BatteryTray** executable to run it directly.
 2. Look for a ring icon near the Windows clock. If it is hidden, expand the system tray. Click any BatteryTray icon to see all connected devices.
 3. Right-click an icon to change settings. The interface is in Chinese. These menu labels will help you get started.

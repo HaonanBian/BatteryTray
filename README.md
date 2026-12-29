@@ -10,18 +10,18 @@ Check the battery levels of wireless mice, keyboards, Bluetooth headsets and gam
 
 ## 📥 下载
 
-**v2.3.0 已发布**。点击托盘图标，就能看到设备还能用多久。充电时，同一位置会显示预计还要多久充满。已安装旧版的用户可以右键点击托盘图标，选择「检查更新」。
+**[v2.3.1 已发布](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.1)**。已安装旧版的用户可以右键点击托盘图标，选择「检查更新」。
+
+本版修复了部分 VXE、VGN 和 ATK 鼠标读不到电量、蓝牙耳机被误识别为键盘的问题，新增 AK980 MAX 键盘的 USB 试验性支持。[诊断报告](#诊断)现在会区分协议未适配、请求超时和读取失败。
 
 | 版本 | 文件 | 说明 |
 |------|------|------|
-| **安装版（推荐）** | [`BatteryTray-Setup-2.3.0.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.0/BatteryTray-Setup-2.3.0.exe) | 带安装向导，装完自带开始菜单快捷方式和卸载程序 |
-| **便携版** | [`BatteryTray-2.3.0-portable.zip`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.0/BatteryTray-2.3.0-portable.zip) | 解压即用，免安装 |
+| **安装版（推荐）** | [`BatteryTray-Setup-2.3.1.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.1/BatteryTray-Setup-2.3.1.exe) | 带安装向导，装完自带开始菜单快捷方式和卸载程序 |
+| **便携版** | [`BatteryTray-2.3.1-portable.zip`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.1/BatteryTray-2.3.1-portable.zip) | 解压即用，免安装 |
 
-> 免安装用户也可以直接下载 [`BatteryTray-2.3.0.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.0/BatteryTray-2.3.0.exe)（单文件版，双击即运行）。
+> 免安装用户也可以直接下载 [`BatteryTray-2.3.1.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.1/BatteryTray-2.3.1.exe)（单文件版，双击即运行）。
 >
 > 旧版本见 [Releases](https://github.com/HaonanBian/BatteryTray/releases)。
-
-**2.3.1 源码更新**修复了部分 VXE、VGN 和 ATK 鼠标的电量查询，以及蓝牙耳机被误识别为键盘的问题。新增 AK980 MAX 的 USB 只读适配和更详细的[诊断报告](#诊断)。
 
 ### 还能用多久？多久能充满？
 
