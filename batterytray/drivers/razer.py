@@ -182,6 +182,8 @@ class _HidHandle:
     work around it.
     """
 
+    query_error: str | TimeoutError | None = None
+
     def __init__(self, path: str):
         self._handle = None
         self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -244,18 +246,30 @@ def _query(handle: _HidHandle, transaction_id: int, command_class: int,
     success; ``0x01`` means busy and triggers another attempt.
     """
     request = _build_request(transaction_id, command_class, command_id)
+    handle.query_error = None
     for sleep_ms in retries:
         if not handle.set_feature(request):
+            handle.query_error = "无法发送查询"
             return None
         time.sleep(sleep_ms / 1000)
         response = handle.get_feature(FEATURE_REPORT_LENGTH)
-        if response is None or len(response) < FEATURE_REPORT_LENGTH:
+        if response is None:
+            handle.query_error = "无法读取 HID 功能报告"
+            continue
+        if len(response) < FEATURE_REPORT_LENGTH:
+            handle.query_error = "电量回复长度不足"
             continue
         status, _, _ = _parse_report(response)
         if status == Status.SUCCESSFUL:
+            handle.query_error = None
             return response
-        if status != Status.BUSY:
+        if status == Status.TIMEOUT:
+            handle.query_error = TimeoutError("接收器报告查询超时")
             return None
+        if status != Status.BUSY:
+            handle.query_error = f"接收器返回错误状态 {status.name}"
+            return None
+        handle.query_error = TimeoutError("接收器持续忙，等待电量回复超时")
     return None
 
 
@@ -347,7 +361,8 @@ def read_devices() -> list[RazerDevice]:
 
         try:
             handle = _HidHandle(path)
-        except OSError:
+        except OSError as exc:
+            hidsupport.record_probe(dev, "Razer", f"无法打开接口：{exc}")
             continue
 
         with handle:
@@ -358,6 +373,7 @@ def read_devices() -> list[RazerDevice]:
 
             tid = _transaction_id_for(handle, product_id)
             if tid is None:
+                hidsupport.record_probe(dev, "Razer", handle.query_error or "未取得有效的电源状态")
                 # The mouse did not answer. It is most likely asleep, so it
                 # is listed as a device that is not connected. A nameless
                 # interface tells nothing about the device it belongs to,
@@ -372,6 +388,7 @@ def read_devices() -> list[RazerDevice]:
 
             response = _query(handle, tid, CMD_CLASS_POWER, CMD_BATTERY_LEVEL)
             if response is None or not _crc_valid(response):
+                hidsupport.record_probe(dev, "Razer", handle.query_error or "电量回复校验失败")
                 found.setdefault(key, RazerDevice(
                     name=name, product_id=product_id, percent=0,
                     charging=False, connected=False,
@@ -379,6 +396,7 @@ def read_devices() -> list[RazerDevice]:
                 continue
 
             raw = response[10]
+            hidsupport.record_probe(dev, "Razer")
             if raw == 0:
                 # A zero reading usually means the mouse is asleep rather
                 # than genuinely empty. It is shown as a device that is not

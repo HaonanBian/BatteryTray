@@ -144,6 +144,7 @@ class LogitechHidpp:
         self.index = index
         self.report_id = report_id
         self.packet_length = packet_length
+        self.received = False
         self._handle: hid.device | None = None
         try:
             handle = hid.device()
@@ -185,6 +186,8 @@ class LogitechHidpp:
                 answer = self._handle.read(self.packet_length, timeout_ms=60)
             except OSError as exc:
                 raise LogitechError(f"读取失败：{exc}") from exc
+            if answer:
+                self.received = True
             if not answer or len(answer) < 4:
                 continue
             data = bytes(answer)
@@ -335,6 +338,7 @@ def read_devices() -> list[LogitechDevice]:
         is_receiver = "receiver" in product_string.lower()
 
         answered: set[int] = set()
+        error: Exception | str = TimeoutError("HID++ 查询无响应")
         for report_id, length in ((REPORT_LONG, LONG_LENGTH),
                                   (REPORT_SHORT, SHORT_LENGTH)):
             for index in _indices_for(product_string):
@@ -347,14 +351,18 @@ def read_devices() -> list[LogitechDevice]:
                     controller = LogitechHidpp(
                         raw_path, product_id, product_string, index,
                         report_id, length)
-                except LogitechError:
+                except LogitechError as exc:
+                    error = exc
                     continue
                 try:
                     try:
                         battery = controller.battery()
-                    except LogitechError:
+                    except LogitechError as exc:
+                        error = exc
                         continue
                     if battery is None:
+                        if getattr(controller, "received", False):
+                            error = "HID++ 回复中没有有效电量"
                         continue
                     try:
                         name = controller.device_name()
@@ -364,6 +372,7 @@ def read_devices() -> list[LogitechDevice]:
                     controller.close()
                 percent, charging = battery
                 if percent <= 0:
+                    error = "回复电量为 0，设备可能休眠"
                     continue
 
                 if not name:
@@ -390,5 +399,6 @@ def read_devices() -> list[LogitechDevice]:
                 # The long report worked for at least one device; do not
                 # query the same devices again with the short report.
                 break
+        hidsupport.record_probe(dev, "Logitech HID++", None if answered else error)
 
     return result

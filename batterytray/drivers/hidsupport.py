@@ -18,6 +18,8 @@ would be lost. The counter lets the app report it.
 from __future__ import annotations
 
 import threading
+from contextlib import contextmanager
+from dataclasses import dataclass
 
 import hid
 
@@ -35,6 +37,52 @@ _last_error = ""
 # opened the cycle, because the poll loop and the diagnostic report run on
 # different threads.
 _cycle = threading.local()
+
+
+@dataclass(frozen=True)
+class Probe:
+    """One battery query, including failures normally skipped by a driver."""
+
+    interface: dict
+    protocol: str
+    status: str
+    detail: str
+
+
+@contextmanager
+def capture_probes():
+    """Keep only this report's queries, isolated from the polling thread."""
+    previous = getattr(_cycle, "probes", None)
+    previous_errors = getattr(_cycle, "errors", None)
+    probes: list[Probe] = []
+    _cycle.probes = probes
+    _cycle.errors = []
+    begin_cycle()
+    try:
+        yield probes
+    finally:
+        end_cycle()
+        _cycle.probes = previous
+        _cycle.errors = previous_errors
+
+
+def diagnosing() -> bool:
+    return getattr(_cycle, "probes", None) is not None
+
+
+def record_probe(dev: dict, protocol: str,
+                 error: Exception | str | None = None) -> None:
+    """Only a deadline or an OS timeout is a timeout, never just a missing device."""
+    if not diagnosing():
+        return
+    status = "成功"
+    detail = ""
+    if isinstance(error, Exception) and isinstance(error.__cause__, TimeoutError):
+        error = error.__cause__
+    if error is not None:
+        status = "请求超时" if isinstance(error, TimeoutError) else "读取失败"
+        detail = str(error) or type(error).__name__
+    _cycle.probes.append(Probe(dev, protocol, status, detail))
 
 
 def begin_cycle() -> None:
@@ -59,6 +107,8 @@ def enumerate_interfaces(vendor_id: int | None = None) -> list[dict]:
     machine that has no HID device attached.
     """
     cache = getattr(_cycle, "cache", None)
+    if cache is not None and diagnosing() and vendor_id is not None:
+        return [d for d in enumerate_interfaces() if d.get("vendor_id") == vendor_id]
     if cache is not None and vendor_id in cache:
         # A copy per caller, so nobody can trim the shared list in place.
         return [dict(entry) for entry in cache[vendor_id]]
@@ -79,18 +129,24 @@ def _enumerate(vendor_id: int | None = None) -> list[dict]:
     except Exception as error:
         # The HID subsystem refused to answer. There is nothing to report,
         # but the reason is kept so that the app can tell it to the user.
-        _failure_count += 1
-        _last_error = str(error) or type(error).__name__
+        message = str(error) or type(error).__name__
+        if diagnosing():
+            _cycle.errors.append(message)
+        else:
+            _failure_count += 1
+            _last_error = message
         return []
 
 
 def failure_count() -> int:
     """How often the HID subsystem refused to answer."""
-    return _failure_count
+    return len(_cycle.errors) if diagnosing() else _failure_count
 
 
 def last_error() -> str:
     """The reason the HID subsystem gave the last time it refused."""
+    if diagnosing():
+        return _cycle.errors[-1] if _cycle.errors else ""
     return _last_error
 
 

@@ -19,18 +19,19 @@ References:
     ahutsunboy/2.4g-battery-tray-python  - the 迈从 and the 狼蛛 receivers
     LORQAQ/mchose-tray                  - the MCHOSE control collection
     VoltWalt/scyrox-v6-kde-battery       - the Compx frame and its checksum
+    fraustiz/freejazz docs/protocol.md   - AK980 MAX USB DeviceInfo (sections 1, 6.1, 9)
 """
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 
 import hid
 
-from . import hidsupport
-
-from . import devices
+from . import compx, devices, hidsupport
+from .compx import frame as _compx_frame, parse as _parse_compx
 
 
 @dataclass(frozen=True)
@@ -83,25 +84,28 @@ def _read_until(handle, length: int, accept, timeout_ms: int = 700) -> bytes | N
     answer that was asked for.
     """
     deadline = time.monotonic() + timeout_ms / 1000.0
+    received = False
     while time.monotonic() < deadline:
-        try:
-            report = handle.read(length, timeout_ms=80)
-        except OSError:
-            return None
+        report = handle.read(length, timeout_ms=80)
         if not report:
             continue
+        received = True
         data = bytes(report)
         if accept(data):
             return data
+    if not received:
+        raise TimeoutError(f"等待 {timeout_ms} ms 无响应")
     return None
 
 
 def _write(handle, data: bytes) -> None:
     """Writes an output report."""
     try:
-        handle.write(data)
+        written = handle.write(data)
     except OSError as exc:
         raise VendorError(f"写入失败：{exc}") from exc
+    if isinstance(written, int) and written < len(data):
+        raise VendorError("查询请求未完整写入")
 
 
 def _feature(handle, data: bytes, report_id: int, length: int) -> bytes | None:
@@ -118,6 +122,8 @@ def _feature(handle, data: bytes, report_id: int, length: int) -> bytes | None:
     time.sleep(0.08)
     try:
         return bytes(handle.get_feature_report(report_id, length))
+    except TimeoutError:
+        raise
     except OSError:
         return None
 
@@ -136,48 +142,13 @@ def _feature(handle, data: bytes, report_id: int, length: int) -> bytes | None:
 COMPX_USAGE_PAGE = 0xFF02
 
 
-def _compx_frame(command: int, body: bytes = b"") -> bytes:
-    """Builds a 17 byte Compx frame."""
-    frame = bytearray(17)
-    frame[0] = 0x08
-    frame[1] = command
-    if body:
-        frame[2:2 + len(body)] = body[:15]
-    frame[16] = (0x55 - sum(frame[:16])) & 0xFF
-    return bytes(frame)
-
-
-def _is_compx_reply(data: bytes, command: int = 0x04) -> bool:
-    """Whether a frame is the answer to a Compx request.
-
-    The report id and the command alone are not enough: the same collection
-    also carries other traffic, and taking its level byte as the battery
-    level produces values like 116 or 123. The checksum check drops those.
-    """
-    if len(data) < 17:
-        return False
-    if data[0] != 0x08 or data[1] != command:
-        return False
-    return (sum(data[:17]) & 0xFF) == 0x55
-
-
-def _parse_compx(data: bytes) -> tuple[int, bool] | None:
-    """Reads the level out of a Compx answer."""
-    if not _is_compx_reply(data):
-        return None
-    percent = data[6]
-    if not 0 <= percent <= 100:
-        return None
-    return percent, data[7] != 0
-
-
 def _read_compx(handle) -> tuple[int, bool] | None:
     """Reads the battery level over the Compx frame."""
     _drain(handle, 17)
     _write(handle, _compx_frame(0x04))
 
     time.sleep(0.12)
-    answer = _read_until(handle, 17, lambda data: _parse_compx(data) is not None)
+    answer = _read_until(handle, 17, compx.is_battery_reply)
     if answer is None:
         return None
     return _parse_compx(answer)
@@ -250,8 +221,11 @@ def _read_pulsar_xs1(handle) -> tuple[int, bool] | None:
     percent = frame[6]
 
     charging = False
-    state = _feature(handle, _xs1_request(PULSAR_XS1_CMD_CHARGING),
-                     0, 1 + PULSAR_XS1_FRAME)
+    try:
+        state = _feature(handle, _xs1_request(PULSAR_XS1_CMD_CHARGING),
+                         0, 1 + PULSAR_XS1_FRAME)
+    except TimeoutError:
+        state = None
     if state is not None:
         state_frame = _xs1_payload(state, PULSAR_XS1_CMD_CHARGING)
         if state_frame is not None:
@@ -307,25 +281,66 @@ def _read_aula(handle) -> tuple[int, bool] | None:
     ``13 CA`` command, the second one is the ``13 05 01`` command the
     keyboard makers use. Both are tried.
     """
+    received = False
     for command, length in ((bytes([0xCA]), 20),
                              (bytes([0x05, 0x01, 0x00, 0x0A, 0x03]), 20),
                              (bytes([0x05, 0x01, 0x00, 0x0A, 0x03]), 64)):
         _drain(handle, length)
-        try:
-            handle.write(_aula_frame(command, length))
-        except OSError as exc:
-            raise VendorError(f"写入失败：{exc}") from exc
+        _write(handle, _aula_frame(command, length))
 
         time.sleep(0.25)
-        answer = _read_until(handle, length,
-                             lambda data: _parse_aula(data) is not None,
-                             timeout_ms=800)
+        try:
+            answer = _read_until(handle, length,
+                                 lambda data: _parse_aula(data) is not None,
+                                 timeout_ms=800)
+        except TimeoutError:
+            continue
+        received = True
         if answer is None:
             continue
         parsed = _parse_aula(answer)
         if parsed is not None:
             return parsed
+    if not received:
+        raise TimeoutError("查询 3 次均无响应")
     return None
+
+
+# AJAZZ AK980 MAX. Only the USB command interface (MI_02, FF68/0061)
+# carries this read-only query. Never send it to FF67 (large transfers).
+AK980_REQUEST = bytes.fromhex("00 AA 10 30 00 00 00 01 00") + bytes(56)
+
+
+def _ak980_command_interface(dev: dict) -> bool:
+    """Require MI_02 even if another interface advertises the same usage."""
+    path = _path_text(dev.get("path") or "")
+    match = re.search(r"mi_([0-9a-f]{2})\b", path, re.I)
+    number = int(match[1], 16) if match else dev.get("interface_number")
+    return number == 2 and dev.get("usage") == 0x61
+
+
+def _parse_ak980(data: bytes) -> tuple[int, bool] | None:
+    """Check the block, its address and USB identity before using the level."""
+    if len(data) == 65 and data[0] == 0:
+        data = data[1:]
+    if len(data) != 64 or data[:5] != b"\x55\x10\x30\x00\x00":
+        return None
+    info = data[8:56]
+    if info[4:8] != b"\x45\x0c\x43\x80" or info[32] == 1:
+        return None
+    level, charge = info[17:19]
+    if not 1 <= level <= 100:
+        return None
+    return level, charge == 1
+
+
+def _read_ak980(handle) -> tuple[int, bool] | None:
+    _drain(handle, 65)
+    _write(handle, AK980_REQUEST)
+    reply = _read_until(handle, 65, lambda data: _parse_ak980(data) is not None,
+                        timeout_ms=500)
+    return _parse_ak980(reply) if reply else None
+
 
 # ----------------------------------------------------------------------
 # Keychron — the vendor collection with usage page 0xFFC1.
@@ -882,25 +897,13 @@ def _lofree_payload(data: bytes) -> bytes | None:
 
 def _lofree_step(handle, step: int, timeout_ms: int = 600) -> bytes | None:
     """Sends one step of the transaction and waits for its acknowledgement."""
-    try:
-        handle.write(_lofree_frame(step))
-    except OSError as exc:
-        raise VendorError(f"写入失败：{exc}") from exc
+    def matches(data):
+        payload = _lofree_payload(data)
+        return payload is not None and len(payload) >= 3 and payload[2] == step
 
-    deadline = time.monotonic() + timeout_ms / 1000.0
-    while time.monotonic() < deadline:
-        try:
-            report = handle.read(LOFREE_FRAME, timeout_ms=80)
-        except OSError:
-            return None
-        if not report:
-            continue
-        payload = _lofree_payload(bytes(report))
-        if payload is None:
-            continue
-        if len(payload) >= 3 and payload[2] == step:
-            return payload
-    return None
+    _write(handle, _lofree_frame(step))
+    reply = _read_until(handle, LOFREE_FRAME, matches, timeout_ms)
+    return _lofree_payload(reply) if reply else None
 
 
 def _lofree_command_answer(handle, command: int,
@@ -913,33 +916,21 @@ def _lofree_command_answer(handle, command: int,
     if _lofree_step(handle, LOFREE_START) is None:
         return None
 
+    def matches(data):
+        payload = _lofree_payload(data)
+        return (payload is not None and len(payload) > LOFREE_DATA_AT
+                and payload[2] in (command, 0x00) and payload[4:6] == b"\0\0")
+
     try:
-        handle.write(_lofree_command(command))
-    except OSError as exc:
-        raise VendorError(f"写入失败：{exc}") from exc
-
-    answer = None
-    deadline = time.monotonic() + timeout_ms / 1000.0
-    while time.monotonic() < deadline:
+        _write(handle, _lofree_command(command))
+        reply = _read_until(handle, LOFREE_FRAME, matches, timeout_ms)
+        return _lofree_payload(reply) if reply else None
+    finally:
+        # A missing closing acknowledgement must not replace the battery result.
         try:
-            report = handle.read(LOFREE_FRAME, timeout_ms=80)
-        except OSError:
-            break
-        if not report:
-            continue
-        payload = _lofree_payload(bytes(report))
-        if payload is None:
-            continue
-        # The answer echoes the command in byte 2, or answers with zero,
-        # and it starts at the data offset.
-        if (len(payload) > LOFREE_DATA_AT
-                and payload[2] in (command, 0x00)
-                and payload[4] == 0x00 and payload[5] == 0x00):
-            answer = payload
-            break
-
-    _lofree_step(handle, LOFREE_END, timeout_ms=300)
-    return answer
+            _lofree_step(handle, LOFREE_END, timeout_ms=300)
+        except (OSError, VendorError):
+            pass
 
 
 def _parse_lofree(payload: bytes) -> tuple[int, bool] | None:
@@ -1026,11 +1017,9 @@ def _read_nzxt(handle) -> tuple[int, bool] | None:
     _write(handle, _nzxt_request())
 
     deadline = time.monotonic() + 1.5
+    invalid = False
     while time.monotonic() < deadline:
-        try:
-            report = handle.read(64, timeout_ms=150)
-        except OSError:
-            return None
+        report = handle.read(64, timeout_ms=150)
         if not report:
             continue
         data = bytes(report)
@@ -1040,7 +1029,10 @@ def _read_nzxt(handle) -> tuple[int, bool] | None:
         parsed = _parse_nzxt(data)
         if parsed is not None:
             return parsed
-    return None
+        invalid = True
+    if invalid:
+        return None
+    raise TimeoutError("等待 NZXT 电量数据 1500 ms 无响应")
 
 
 # ----------------------------------------------------------------------
@@ -1314,6 +1306,9 @@ class Protocol:
 
 
 PROTOCOLS: tuple[Protocol, ...] = (
+    Protocol(name="AJAZZ AK980 MAX", vendor_ids=(0x0C45,), product_ids=(0x8043,),
+             usage_page=0xFF68, usage=0x0061, length=65, read_length=64,
+             connection="USB", priority=10),
     # The AULA keyboards come first: they share their usage page with the
     # Compx mice, and the keyboard frames are the ones that answer.
     Protocol(name="AULA 2.4G", vendor_ids=(0x3554,),
@@ -1392,6 +1387,8 @@ def _read_steelseries(handle, product_id: int) -> tuple[int, bool] | None:
 def _read_protocol(protocol: Protocol, handle,
                     product_id: int) -> tuple[int, bool] | None:
     """Reads the level over one protocol."""
+    if protocol.name == "AJAZZ AK980 MAX":
+        return _read_ak980(handle)
     if protocol.name == "AULA 2.4G":
         return _read_aula(handle)
     if protocol.name == "Compx 2.4G":
@@ -1489,11 +1486,13 @@ def _candidate_interfaces() -> list[tuple[dict, Protocol]]:
                 continue
             if page != protocol.usage_page:
                 continue
-            if protocol.usage is not None:
-                usage = dev.get("usage")
-                if isinstance(usage, int) and usage != protocol.usage:
-                    continue
             if protocol.product_ids and product_id not in protocol.product_ids:
+                continue
+            usage = dev.get("usage")
+            if (protocol.usage is not None and isinstance(usage, int)
+                    and usage != protocol.usage):
+                continue
+            if protocol.name == "AJAZZ AK980 MAX" and not _ak980_command_interface(dev):
                 continue
             path = _path_text(dev.get("path", "")).lower()
             key = (vendor_id, product_id, hash(path))
@@ -1514,14 +1513,14 @@ def read_devices() -> list[VendorDevice]:
         try:
             handle = hid.device()
             hidsupport.open_interface(handle, dev.get("path", b""))
-        except OSError:
+        except OSError as exc:
+            hidsupport.record_probe(dev, protocol.name, f"无法打开接口：{exc}")
             continue
 
         try:
             parsed = _read_protocol(protocol, handle, dev.get("product_id", 0))
-        except VendorError:
-            continue
-        except OSError:
+        except (VendorError, OSError) as exc:
+            hidsupport.record_probe(dev, protocol.name, exc)
             continue
         finally:
             try:
@@ -1530,10 +1529,13 @@ def read_devices() -> list[VendorDevice]:
                 pass
 
         if parsed is None:
+            hidsupport.record_probe(dev, protocol.name, "未取得有效的电量回复")
             continue
         percent, charging = parsed
         if percent <= 0:
+            hidsupport.record_probe(dev, protocol.name, "回复电量为 0，设备可能休眠")
             continue
+        hidsupport.record_probe(dev, protocol.name)
 
         name = _device_name(dev, protocol)
 

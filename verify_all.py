@@ -1709,6 +1709,15 @@ def test_the_device_kind_comes_from_the_class_of_device():
     assert bluetooth._classify("WH-CH720N Hands-Free AG") == "headset"
 
 
+@pytest.mark.parametrize("profile", ["Hands-Free AG", "Hands Free", "A2DP"])
+def test_audio_profile_wins_over_a_misleading_keyboard_hint(profile):
+    name = f"vivo TWS 3 Pro {profile}"
+    assert bluetooth._classify(name, "keyboard") == "headset"
+    assert bluetooth._classify("Audio Control Keyboard", "keyboard") == "keyboard"
+    assert bluetooth._kind_from_class_of_device({"LEAppearance": 0x03C1}) == "keyboard"
+    assert bluetooth._kind_from_class_of_device({"LEAppearance": 0x0941}) != "keyboard"
+
+
 def test_the_class_of_device_is_read_for_the_paired_devices():
     """The registry holds the class of every paired peripheral."""
     from batterytray.drivers import bluetooth
@@ -2209,6 +2218,225 @@ def test_the_report_says_which_collection_a_receiver_has(monkeypatch):
     assert "usage=0x0001" in text
     # The collection is the part that tells the interfaces apart.
     assert "mi_02&col03" in text
+
+
+@pytest.fixture
+def report_hardware(monkeypatch):
+    """The two USB devices and one stale Bluetooth node from the 2.3.0 report."""
+    from types import SimpleNamespace
+    from batterytray import diagnostics
+
+    keyboard = _report_hid(0x0C45, 0x8043, "AK980 MAX", 0xFF68, 0x61, "MI_02")
+    mouse = _report_hid(0x3554, 0xF58A, "VXE NordicMouse 1K Dongle",
+                        0xFF02, 2, "MI_01&Col05")
+    interfaces = [keyboard, mouse, dict(keyboard, usage_page=0xFF67, path=b"MI_03"),
+                  dict(mouse, usage_page=0xFF05, path=b"MI_01&Col01"),
+                  _report_hid(0x8087, 0x0A1E, "", 0xFFB3, 16, "MI_01"),
+                  _report_hid(0x093A, 0x0255, "HIDI2C Device", 0xFF00, 1, "MI_00")]
+    replies = {keyboard["path"]: _ak980_sample(), mouse["path"]: _compx_answer(48)}
+    opened, written = [], []
+
+    class Handle:
+        def open_path(self, path):
+            opened.append(path)
+            self.path = path
+            if isinstance(replies[path], PermissionError):
+                raise replies[path]
+
+        def write(self, data):
+            written.append(data)
+            return len(data)
+
+        def read(self, length, timeout_ms):
+            if timeout_ms == 1:
+                return []
+            response = replies[self.path]
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+        def close(self):
+            pass
+
+    clock = iter(range(10000))
+    fake_time = SimpleNamespace(monotonic=lambda: next(clock) / 10, sleep=lambda _: None)
+    monkeypatch.setattr(hidvendor, "time", fake_time)
+    monkeypatch.setattr(vendor2, "time", fake_time)
+    monkeypatch.setattr(hidsupport.hid, "enumerate",
+                        lambda vid=None: [dev for dev in interfaces
+                                         if vid is None or dev["vendor_id"] == vid])
+    monkeypatch.setattr(hidsupport.hid, "device", Handle)
+    monkeypatch.setattr(xbox, "read_devices", lambda: [])
+    monkeypatch.setattr(bluetooth, "_radio_connected_addresses", lambda: {})
+    name = "vivo TWS 3 Pro Hands-Free AG"
+    node = bluetooth.BluetoothDevice(name, "000000000001", 100,
+                                     bluetooth._classify(name, "keyboard"), False)
+    monkeypatch.setattr(bluetooth, "read_devices", lambda: [node])
+    cfg = Config(hide_disconnected=False)
+    monkeypatch.setattr(diagnostics, "_load_config", lambda: cfg)
+    return SimpleNamespace(interfaces=interfaces, replies=replies, opened=opened,
+                           written=written, keyboard=keyboard["path"], mouse=mouse["path"],
+                           config=cfg, report=diagnostics.build_report)
+
+
+def test_report_polls_once_and_reuses_valid_hid_and_offline_readings(report_hardware):
+    hw = report_hardware
+    text = hw.report()
+    assert hw.opened == [hw.mouse, hw.keyboard]
+    assert hw.written == [b"\x08\x04" + bytes(14) + b"\x49",
+                          bytes.fromhex("00 AA 10 30 00 00 00 01 00") + bytes(56)]
+    assert "[协议未适配]" not in text and "[请求超时]" not in text
+    assert "[读取失败]" not in text and "#private" not in text
+    final = text.split("5. 应用最终显示的设备")[-1]
+    assert "AK980 MAX  电量=16 连接=True 类型=keyboard" in final
+    assert "VXE NordicMouse 1K Dongle  电量=48 连接=True 类型=mouse" in final
+    assert "vivo TWS 3 Pro Hands-Free AG  电量=None 连接=False 类型=headset" in final
+    hw.config.enabled_kinds = ["keyboard"]
+    final = hw.report().split("5. 应用最终显示的设备")[-1]
+    assert "AK980 MAX" in final and "VXE" not in final and "vivo" not in final
+
+
+def test_report_separates_unmatched_timeout_and_failed_reads(report_hardware):
+    from batterytray.diagnosticdialog import _shorten
+    hw = report_hardware
+    hw.replies[hw.mouse] = b""
+    hw.replies[hw.keyboard] = PermissionError("Access denied")
+    for page in (0xFF02, 0xFF04):
+        hw.interfaces.append(_report_hid(0x3554, 0xEEEE, "Other Dongle", page, 1, "MI_04"))
+    report = hw.report()
+    assert hw.opened == [hw.mouse, hw.keyboard]
+    assert len(hw.written) == 3  # the mouse retries, without a second application poll
+    for text in [report, _shorten(report)]:
+        assert text.count("[协议未适配]") == 1
+        assert "[协议未适配] Other Dongle 3554:EEEE" in text
+        assert "[请求超时] VXE NordicMouse 1K Dongle 3554:F58A MI_01&Col05" in text
+        assert "[读取失败] AK980 MAX 0C45:8043 MI_02" in text
+        assert "Access denied" in text
+    hw.replies.update({hw.mouse: _compx_answer(56), hw.keyboard: _ak980_sample()})
+    hw.interfaces[:] = hw.interfaces[:6]
+    again = hw.report()
+    assert "[请求超时]" not in again and "[读取失败]" not in again
+    assert "[协议未适配]" not in again
+
+
+@pytest.mark.parametrize("response", [OSError("device removed"), b"bad", bytes(17)])
+def test_bad_replies_are_not_silent_timeouts(report_hardware, response):
+    hw = report_hardware
+    hw.replies[hw.mouse] = response
+    hw.replies[hw.keyboard] = b""
+    text = hw.report()
+    assert "[读取失败] VXE NordicMouse" in text
+    assert "[请求超时] AK980 MAX" in text
+    assert "[协议未适配]" not in text
+
+
+@pytest.mark.parametrize("serial", ["", "second-private-serial"])
+def test_a_second_receiver_timeout_survives_a_success(report_hardware, serial):
+    hw = report_hardware
+    other = dict(hw.interfaces[1], path=hw.mouse + b"-other", serial_number=serial)
+    hw.interfaces.append(other)
+    hw.replies[other["path"]] = b""
+    report = hw.report()
+    assert "电量=48" in report
+    assert report.count("[请求超时] VXE") == 1
+    assert "private" not in report
+    assert "[协议未适配]" not in report
+
+
+def test_failed_drivers_only_suppress_their_own_unmatched_devices(report_hardware, monkeypatch):
+    hw = report_hardware
+    hw.interfaces.append(_report_hid(0x9999, 0x9999, "Other Dongle", 0xFFAA, 2, "MI_05"))
+
+    def fail():
+        raise PermissionError("blocked")
+
+    monkeypatch.setattr(hidvendor, "read_devices", fail)
+    hw.replies[hw.keyboard] = b""
+    report = hw.report()
+    assert "[读取失败] hidvendor: blocked" in report
+    assert "[协议未适配] Other Dongle" in report
+    assert "[协议未适配] VXE" not in report
+    assert "[请求超时] AK980 MAX" in report
+
+
+def test_report_distinguishes_same_name_bluetooth_history(report_hardware, monkeypatch):
+    name = "vivo TWS 3 Pro Hands-Free AG"
+    report_hardware.config.set_custom_name(name, "无线耳机")
+    nodes = [bluetooth.BluetoothDevice(name, "000000000001", 20, "headset", False),
+             bluetooth.BluetoothDevice(name, "000000000002", 85, "headset", False)]
+    monkeypatch.setattr(bluetooth, "read_devices", lambda: nodes)
+    final = report_hardware.report().split("5. 应用最终显示的设备")[-1]
+    assert final.count("无线耳机  电量=None") == 2
+    assert final.count("蓝牙栈读到了 20%") == final.count("蓝牙栈读到了 85%") == 1
+
+
+def test_diagnostic_enumeration_errors_do_not_leak_between_polls(report_hardware, monkeypatch):
+    hw = report_hardware
+    monkeypatch.setattr(hidsupport, "_failure_count", 3)
+    monkeypatch.setattr(hidsupport, "_last_error", "previous error")
+    calls = []
+
+    def fail():
+        calls.append(1)
+        raise PermissionError("enumeration denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hidsupport.hid, "enumerate", fail)
+        report = hw.report()
+    assert calls == [1]
+    assert "[读取失败] HID 子系统枚举失败 1 次" in report
+    assert "enumeration denied" in report and "previous error" not in report
+    assert "[协议未适配]" not in report
+    assert hidsupport.failure_count() == 3 and hidsupport.last_error() == "previous error"
+    assert "[读取失败]" not in hw.report()
+
+
+@pytest.mark.parametrize("status, label", [(razer.Status.TIMEOUT, "请求超时"),
+                                            (razer.Status.FAILURE, "读取失败")])
+def test_razer_receiver_status_reaches_the_report(report_hardware, monkeypatch, status, label):
+    from contextlib import AbstractContextManager
+    from types import SimpleNamespace
+
+    reply = bytes([0, status]) + bytes(razer.FEATURE_REPORT_LENGTH - 2)
+
+    class Handle(AbstractContextManager):
+        def set_feature(self, data):
+            return True
+
+        def get_feature(self, length):
+            return reply
+
+        def __exit__(self, *exc):
+            pass
+
+    monkeypatch.setattr(razer, "_HidHandle", lambda path: Handle())
+    monkeypatch.setattr(razer, "time", SimpleNamespace(sleep=lambda _: None))
+    dev = _report_hid(0x1532, 0x00C1, "Razer Viper", 1, 2, "MI_00")
+    report_hardware.interfaces.append(dev)
+    report = report_hardware.report()
+    assert f"[{label}] Razer Viper 1532:00C1" in report
+    assert "[协议未适配]" not in report
+
+
+def test_lofree_timeout_still_closes_the_transaction(report_hardware):
+    from types import SimpleNamespace
+    requests = []
+    handle = SimpleNamespace(write=lambda data: requests.append(data[3]),
+                             read=lambda length, timeout_ms:
+                             vendor2._lofree_frame(requests[-1]) if len(requests) != 2 else [])
+    with pytest.raises(TimeoutError):
+        vendor2._lofree_command_answer(handle, vendor2.LOFREE_CMD_BATTERY)
+    assert requests == [vendor2.LOFREE_START, vendor2.LOFREE_CMD_BATTERY, vendor2.LOFREE_END]
+
+
+def test_nzxt_ack_alone_does_not_count_as_a_battery_reply(report_hardware):
+    from types import SimpleNamespace
+    ack = bytes([vendor2.NZXT_MAGIC, vendor2.NZXT_ACK])
+    handle = SimpleNamespace(write=len, read=lambda length, timeout_ms: ack)
+    with pytest.raises(TimeoutError):
+        vendor2._read_nzxt(handle)
+    handle.read = lambda length, timeout_ms: b"bad"
+    assert vendor2._read_nzxt(handle) is None
 
 
 def test_the_report_says_which_driver_failed():
@@ -3150,8 +3378,12 @@ def test_device_runtime_keeps_same_model_bluetooth_controllers_separate(
 
 def test_refresh_wakes_the_loop_without_a_second_reader():
     """The refresh button must not start a parallel HID read."""
+    import gc
     from batterytray.app import TrayApp
 
+    # Finalize Tk variables left by earlier dialogs on their owning thread
+    # before allocations in the polling worker can trigger collection.
+    gc.collect()
     config = Config()
     config.poll_interval = 3600
     app = TrayApp(config)
@@ -4826,6 +5058,78 @@ def _compx_answer(level: int, charging: int = 0) -> bytes:
     frame[7] = charging
     frame[16] = (0x55 - sum(frame[:16])) & 0xFF
     return bytes(frame)
+
+
+@pytest.mark.parametrize("vid", [0x3554, 0x373B])
+def test_compx17_query_checks_the_complete_request_and_reply(vid):
+    protocol = next(p for p in hidvendor.PROTOCOLS
+                    if p.vendor_id == vid and p.usage_page == 0xFF02)
+    request = b"\x08\x04" + bytes(14) + b"\x49"
+    bad = bytearray(_compx_answer(89))
+    bad[-1] ^= 1
+    valid = _compx_answer(48, 1)
+    reports = iter([request, bad, b"\x08\x04", valid])
+
+    class Handle:
+        def write(self, data):
+            assert data == request
+            return len(data)
+
+        def read(self, length, timeout_ms):
+            assert length == 17
+            return [] if timeout_ms == 1 else next(reports)
+
+    with pytest.raises(hidvendor.HidVendorError):
+        hidvendor._parse(protocol, bytes(bad))
+    assert hidvendor._parse(protocol, hidvendor._query(Handle(), protocol)) == (48, True)
+
+
+def test_vendor_requests_must_fit_including_the_report_id():
+    from dataclasses import replace
+    for protocol in hidvendor.PROTOCOLS:
+        assert len(protocol.payload) + 1 <= protocol.length
+    with pytest.raises(hidvendor.HidVendorError, match="长度"):
+        hidvendor._query(None, replace(hidvendor.PROTOCOLS[0], length=1))
+
+
+def _ak980_sample():
+    # USB 0C45:8043, DeviceInfo field layout and firmware 1.28 sample from
+    # fraustiz/freejazz docs/protocol.md sections 9.1 and 9.2.
+    info = bytes.fromhex("00 00 00 92 45 0C 43 80 28 01 00 00 66 01 04 15 "
+                         "11 10 00 00 0E 00")
+    return bytes.fromhex("55 10 30 00 00 00 01 00") + info.ljust(56, b"\x00")
+
+
+def test_ak980_device_info_is_checked_before_the_level_is_used():
+    sample = _ak980_sample()
+    assert vendor2._parse_ak980(sample) == (16, False)
+    assert vendor2._parse_ak980(b"\0" + sample) == (16, False)
+    assert vendor2._parse_ak980(sample[:30]) is None
+    for offset, value in [(0, 0xAA), (1, 0x11), (2, 0x20), (3, 1), (12, 0),
+                          (14, 0x39), (25, 0), (25, 101), (25, 255), (40, 1)]:
+        bad = bytearray(sample)
+        bad[offset] = value
+        assert vendor2._parse_ak980(bytes(bad)) is None
+    charging = bytearray(sample)
+    charging[25:27] = bytes([70, 1])
+    assert vendor2._parse_ak980(bytes(charging)) == (70, True)
+
+
+def _report_hid(vid, pid, name, page, usage, collection):
+    return dict(vendor_id=vid, product_id=pid, product_string=name,
+                usage_page=page, usage=usage, interface_number=1,
+                path=f"hid#vid_{vid:04x}&pid_{pid:04x}&{collection}#private".encode())
+
+
+def test_ak980_selects_only_the_matching_command_collection(monkeypatch):
+    base = _report_hid(0x0C45, 0x8043, "AK980 MAX", 0xFF68, 0x61, "MI_02")
+    other = [dict(base, usage_page=0xFF67), dict(base, usage=0),
+             dict(base, product_id=0x8039), dict(base, vendor_id=0xFFFF),
+             dict(base, usage=None), dict(base, path=b"MI_03", interface_number=3),
+             dict(base, path=b"MI_03", interface_number=2), dict(base, path=b"unknown")]
+    monkeypatch.setattr(hidsupport, "enumerate_interfaces", lambda: [base, *other])
+    assert [dev for dev, _ in vendor2._candidate_interfaces()] == [base]
+    assert devices.lookup(0x0C45, 0x8043).kind == "keyboard"
 
 
 def test_the_compx_frame_carries_a_valid_checksum():

@@ -19,18 +19,18 @@ import traceback
 
 from . import __version__
 from .config import Config
-from .drivers import asusmouse, bluetooth, hidsupport, hidvendor, logitech, razer
+from .drivers import asusmouse, bluetooth, devices, hidsupport, hidvendor, logitech, razer
 from .drivers import vendor2, xbox
 
 # The drivers that are asked, in the order they are asked.
 DRIVERS = (
-    ("razer", razer.read_devices),
-    ("asus", asusmouse.read_devices),
-    ("logitech", logitech.read_devices),
-    ("hidvendor", hidvendor.read_devices),
-    ("vendor2", vendor2.read_devices),
-    ("xbox", xbox.read_devices),
-    ("bluetooth", bluetooth.read_devices),
+    ("razer", razer),
+    ("asus", asusmouse),
+    ("logitech", logitech),
+    ("hidvendor", hidvendor),
+    ("vendor2", vendor2),
+    ("xbox", xbox),
+    ("bluetooth", bluetooth),
 )
 
 
@@ -58,9 +58,9 @@ def _collect_driver_readings() -> dict[str, list]:
     paying for two more rounds of HID and Bluetooth work.
     """
     readings: dict[str, list] = {}
-    for name, read in DRIVERS:
+    for name, driver in DRIVERS:
         try:
-            readings[name] = list(read())
+            readings[name] = list(driver.read_devices())
         except Exception as error:  # noqa: BLE001 - report must survive
             readings[name] = [error]  # type: ignore[list-item]
     return readings
@@ -104,7 +104,8 @@ def _hid_lines() -> list[str]:
     if not devices:
         lines.append("      （没有接口。HID 子系统可能拒绝了访问，"
                      "或者没有接任何 HID 设备）")
-    if hidsupport.failure_count() > before:
+    if hidsupport.failure_count() > before or (
+            hidsupport.diagnosing() and hidsupport.failure_count()):
         lines.append(f"      HID 子系统报错: {hidsupport.last_error()}")
     relevant = _relevant_vendor_ids()
     shown = 0
@@ -116,9 +117,9 @@ def _hid_lines() -> list[str]:
         shown += 1
         lines.append(
             f"      vid=0x{vendor_id:04X} "
-            f"pid=0x{device.get('product_id', 0):04X} "
+            f"pid=0x{device.get('product_id') or 0:04X} "
             f"usage_page=0x{usage_page:04X} "
-            f"usage=0x{device.get('usage', 0):04X} "
+            f"usage=0x{device.get('usage') or 0:04X} "
             f"{device.get('product_string')!r}")
         collection = _collection_text(device.get("path", ""))
         if collection:
@@ -129,29 +130,22 @@ def _hid_lines() -> list[str]:
     return lines
 
 
-def _relevant_vendor_ids() -> set[int]:
-    """Vendor ids any driver in this program can talk to."""
-    ids = {0x1532, 0x0B05, 0x046D}
-    try:
-        ids.update(p.vendor_id for p in hidvendor.PROTOCOLS)
-    except Exception:
-        pass
-    try:
-        ids.update(getattr(diagnostics_vendor2, "vendor_id", 0)
-                   for diagnostics_vendor2 in ())
-    except Exception:
-        pass
-    try:
-        from .drivers import vendor2 as _vendor2
-        for protocol in _vendor2.PROTOCOLS:
-            ids.update(protocol.vendor_ids)
-    except Exception:
-        pass
-    return {i for i in ids if i}
+def _relevant_vendor_ids(drivers=None) -> set[int]:
+    """A failed driver leaves only its own vendors' support uncertain."""
+    vendors = {
+        "razer": {razer.RAZER_VID},
+        "asus": {0x0B05},
+        "logitech": {0x046D},
+        "hidvendor": {p.vendor_id for p in hidvendor.PROTOCOLS}
+                     | {hidvendor.VXE_KEYBOARD_VID},
+        "vendor2": {vid for p in vendor2.PROTOCOLS for vid in p.vendor_ids},
+    }
+    return {vid for name, ids in vendors.items()
+            if drivers is None or name in drivers for vid in ids}
 
 
 # The part of a HID path that names the interface and the collection.
-_COLLECTION = re.compile(r"mi_\d+(?:&col\d+)?", re.IGNORECASE)
+_COLLECTION = re.compile(r"mi_[0-9a-f]+(?:&col[0-9a-f]+)?", re.IGNORECASE)
 
 
 def _collection_text(path: bytes | str) -> str:
@@ -164,6 +158,78 @@ def _collection_text(path: bytes | str) -> str:
         path = path.decode("utf-8", errors="replace")
     match = _COLLECTION.search(path)
     return match.group(0) if match else ""
+
+
+def _receiver_key(dev: dict) -> tuple[int, int, str]:
+    # A serial, when supplied, is useful for grouping but must stay local.
+    return (dev.get("vendor_id") or 0, dev.get("product_id") or 0,
+            dev.get("serial_number") or "")
+
+
+def _interface_label(dev: dict) -> str:
+    collection = _collection_text(dev.get("path") or "")
+    return f"{collection} 0x{dev.get('usage_page') or 0:04X}/0x{dev.get('usage') or 0:04X}".strip()
+
+
+def _probe_lines(probes: list[hidsupport.Probe], interfaces: list[dict],
+                 uncertain_vendors: set[int]) -> list[str]:
+    """Group alternate collections, keeping one actionable result per failure."""
+    attempted = {_receiver_key(p.interface) for p in probes}
+    succeeded = [p.interface for p in probes if p.status == "成功"]
+    lines = []
+    seen = set()
+    for probe in probes:
+        dev = probe.interface
+        key = _receiver_key(dev)
+        vid, pid, _ = key
+        # Alternate collections may fail before a working one is found.
+        # The same collection on a *different path* is another receiver,
+        # even if both have a missing or factory-default serial.
+        label = _interface_label(dev)
+        if probe.status == "成功" or any(
+                _receiver_key(ok) == key and
+                (_interface_label(ok) != label or ok.get("path") == dev.get("path"))
+                for ok in succeeded):
+            continue
+        name = dev.get("product_string") or probe.protocol
+        detail = " ".join(probe.detail.split())[:140]
+        line = (f"  [{probe.status}] {name} {vid:04X}:{pid:04X} "
+                f"{label} （{probe.protocol}）{detail}")
+        item = (key, dev.get("path"), line)
+        if item not in seen:
+            seen.add(item)
+            lines.append(line)
+
+    if hidsupport.failure_count():
+        return lines
+    # A receiver can expose keyboard, mouse and several unrelated vendor pages.
+    # Do not report unmatched pages of a receiver we already tried, or internal
+    # devices (e.g. the unnamed Intel sensor hub and the I2C touchpad).
+    candidates: dict[tuple[int, int, str], list[dict]] = {}
+    peripherals = {_receiver_key(dev) for dev in interfaces
+                   if dev.get("usage_page") == 1 and dev.get("usage") in (2, 4, 5, 6)}
+    for dev in interfaces:
+        key = _receiver_key(dev)
+        vid, pid, _ = key
+        if (key in attempted or not vid or not pid or vid in uncertain_vendors
+                or (dev.get("usage_page") or 0) < 0xFF00):
+            continue
+        name = (dev.get("product_string") or "").strip()
+        model = devices.lookup(vid, pid)
+        if not model and (not name or name.lower().startswith(("hidi2c", "i2c hid"))):
+            continue
+        if (not model and key not in peripherals and
+                not re.search(r"mouse|keyboard|dongle|receiver|headset|gamepad|"
+                              r"wireless|2\.4g|鼠标|键盘|耳机|手柄|接收器", name, re.I)):
+            continue
+        candidates.setdefault(key, []).append(dev)
+    for (vid, pid, _), group in candidates.items():
+        model = devices.lookup(vid, pid)
+        name = group[0].get("product_string") or model.name
+        pages = "、".join(dict.fromkeys(_interface_label(dev) for dev in group))
+        lines.append(f"  [协议未适配] {name} {vid:04X}:{pid:04X} {pages} "
+                     "未匹配当前接口的电量协议，未发送查询")
+    return lines
 
 
 def _asus_lines() -> list[str]:
@@ -284,23 +350,19 @@ def _result_lines(nodes: list | None = None, collected=None) -> list[str]:
     # The levels already read above, so that a device that
     # was read but hidden can be recognised. ``build_report`` passes them in;
     # a direct call asks the stack itself.
-    read_levels: dict[str, int] = {}
-    if nodes is not None:
-        for device in nodes:
-            if not isinstance(device, Exception):
-                read_levels[device.name] = device.percent
-    else:
+    if nodes is None:
         try:
-            for device in bluetooth.read_devices():
-                read_levels[device.name] = device.percent
+            nodes = bluetooth.read_devices()
         except Exception:
-            pass
+            nodes = []
+    read_levels = {(node.name, node.address): node.percent for node in nodes
+                   if not isinstance(node, Exception)}
 
     for device in devices:
         shown = device.percent
-        read = read_levels.get(device.name)
+        read = read_levels.get((device.original_name, device.address))
         note = ""
-        if shown is None and read is not None:
+        if not device.connected and shown is None and read is not None:
             note = f"  （蓝牙栈读到了 {read}%，但被判为未连接而隐藏）"
         lines.append(f"  {device.name}  电量={shown} "
                      f"连接={device.connected} 类型={device.kind}{note}")
@@ -312,12 +374,16 @@ def _result_lines(nodes: list | None = None, collected=None) -> list[str]:
     return lines
 
 
-def _system_lines() -> list[str]:
-    """Says what machine, build and saved settings the report comes from."""
+def _load_config() -> Config:
     try:
-        config = Config.load()
+        return Config.load()
     except Exception:  # noqa: BLE001 - defaults are enough for the report
-        config = Config()
+        return Config()
+
+
+def _system_lines(config: Config | None = None) -> list[str]:
+    """Says what machine, build and saved settings the report comes from."""
+    config = config or _load_config()
     lines = [
         f"  程序版本: {__version__}",
         f"  Python:   {sys.version.split()[0]}",
@@ -341,18 +407,22 @@ def _system_lines() -> list[str]:
     return lines
 
 
-def _conclusion_lines(readings, failures) -> list[str]:
+def _conclusion_lines(readings, failures, probes=()) -> list[str]:
     """States the actionable findings first, in the order to check them."""
-    lines: list[str] = []
     failures = list(failures or [])
+    interfaces = hidsupport.enumerate_interfaces()
+    failed_drivers = {name for name, values in readings.items()
+                      if values and isinstance(values[0], Exception)}
+    lines = _probe_lines(probes, interfaces, _relevant_vendor_ids(failed_drivers))
     for failure in failures:
-        lines.append(f"  [失败] {failure}")
+        values = readings.get(failure.partition(":")[0]) or []
+        label = "请求超时" if values and isinstance(values[0], TimeoutError) else "读取失败"
+        lines.append(f"  [{label}] {failure}")
     if hidsupport.failure_count():
         lines.append(
-            f"  [HID] 子系统失败 {hidsupport.failure_count()} 次："
+            f"  [读取失败] HID 子系统枚举失败 {hidsupport.failure_count()} 次："
             f"{hidsupport.last_error()}")
     for name, _read in DRIVERS:
-        found = readings.get("bluetooth") if name == "bluetooth" else None
         values = readings.get(name) or []
         real = [item for item in values if not isinstance(item, Exception)]
         hidden = [item for item in real if getattr(item, "percent", None) is None]
@@ -366,17 +436,14 @@ def _conclusion_lines(readings, failures) -> list[str]:
             lines.append(
                 f"  [{name}] {len(disconnected)} 个设备判为未连接："
                 + "、".join(str(getattr(item, "name", "?")) for item in disconnected))
-    attempts = []
-    try:
-        attempts = list(asusmouse.last_attempts())
-    except Exception:
-        pass
-    for attempt in attempts:
-        if "0" in attempt or "没" in attempt or "失败" in attempt or "无" in attempt:
-            lines.append(f"  [asus] {attempt}")
+    if any("[协议未适配]" in line for line in lines):
+        lines.append("  若设备没有电池，可忽略该提示。反馈时请附上设备型号和连接方式。")
+    if any("[请求超时]" in line for line in lines):
+        lines.append("  请求超时可先唤醒设备，确认无线连接后重新诊断。")
+    if any("[读取失败]" in line for line in lines):
+        lines.append("  读取失败请检查接口访问或回复格式，关闭占用设备的程序后重试。")
     if not lines:
         lines.append("  未发现失败、隐藏或未连接项；请按第 1 节逐驱动核对设备名。")
-    lines.append("  处理顺序: 先看 [失败]/[HID]，再看隐藏设备，最后看蓝牙时间戳。")
     return lines
 
 
@@ -398,25 +465,20 @@ def build_report() -> str:
     lines: list[str] = [f"BatteryTray 诊断报告  {stamp}"]
     lines += _section("0", "这台机器",
                       "程序和系统的版本。版本对不上时，后面的结果没有可比性。")
-    lines += _system_lines()
-    lines += _section("1", "每个驱动读到了什么",
-                      "每个驱动单独问一次。这是判断问题出在哪个协议上的地方。")
-    # 问一次、留着用：后面的蓝牙栈和最终显示都复用这次的答案，不再把
-    # 所有驱动和蓝牙栈重复问两遍。
-    failures: list[str] = []
-    hidsupport.begin_cycle()
-    try:
+    config = _load_config()
+    lines += _system_lines(config)
+    with hidsupport.capture_probes() as probes:
         readings = _collect_driver_readings()
-        collected = None
         try:
-            from .app import collect_devices as _collect
-            collected = _collect(Config())
-            _devices, failures = collected
-        except Exception as error:  # noqa: BLE001 - conclusion still useful
-            failures = [f"collect_devices: {error}"]
-        conclusion = _conclusion_lines(readings, failures)
-        lines += _section("结论", "先看这里", "按顺序处理，每条都指到后面的章节。")
+            from .app import _collect_devices_inner
+            collected = _collect_devices_inner(config, [], [], readings)
+        except Exception as error:  # noqa: BLE001 - keep the raw readings
+            collected = ([], [f"collect_devices: {error}"])
+        conclusion = _conclusion_lines(readings, collected[1], probes)
+        lines += _section("结论", "先看这里", "按设备区分协议匹配、查询响应和连接状态。")
         lines += conclusion
+        lines += _section("1", "每个驱动读到了什么",
+                          "驱动返回的设备数只统计有读数或连接状态的设备，查询失败原因见结论。")
         lines += _driver_lines(readings)
         lines += _section("2", "HID 子系统",
                           "列出机器上的所有 HID 接口。厂商号、产品号、usage 页和 "
@@ -433,10 +495,7 @@ def build_report() -> str:
         clean = [d for d in bluetooth_nodes if not isinstance(d, Exception)]
         lines += _bluetooth_lines(clean)
         lines += _section("5", "应用最终显示的设备",
-                          "应用最后真正显示的内容。电量是 None 说明上一层判定"
-                          "设备没连上，于是电量被丢掉了。")
+                          "按当前配置筛选后的结果。None 表示离线或没有可用电量。")
         lines += _result_lines(clean, collected)
-    finally:
-        hidsupport.end_cycle()
     lines.append("")
     return "\n".join(lines)

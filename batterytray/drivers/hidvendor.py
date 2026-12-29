@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 import hid
 
-from . import hidsupport
+from . import compx, hidsupport
 
 # The vendor collections are matched by vendor id and usage page, not by
 # product id, because one receiver may serve several model ids.
@@ -45,6 +45,7 @@ class VendorProtocol:
     # The product ids the protocol is limited to. An empty tuple means that
     # every product id of the vendor is accepted.
     product_ids: tuple[int, ...] = ()
+    compx17: bool = False
 
 
 PROTOCOLS: tuple[VendorProtocol, ...] = (
@@ -61,7 +62,7 @@ PROTOCOLS: tuple[VendorProtocol, ...] = (
         name="ATK / VXE 无线鼠标",
         vendor_id=0x373B, usage_page=0xFF02,
         report_id=0x08,
-        payload=(0x04,) + (0x00,) * 15 + (0x49,),
+        payload=tuple(compx.frame(0x04)[1:]), compx17=True,
         length=17, level_offset=6, level_max=100, wait_ms=100,
         retries=3,
     ),
@@ -69,7 +70,7 @@ PROTOCOLS: tuple[VendorProtocol, ...] = (
         name="VXE / VGN 无线鼠标",
         vendor_id=0x3554, usage_page=0xFF02,
         report_id=0x08,
-        payload=(0x04,) + (0x00,) * 15 + (0x49,),
+        payload=tuple(compx.frame(0x04)[1:]), compx17=True,
         length=17, level_offset=6, level_max=100, wait_ms=100,
         retries=3,
         # The AULA keyboards share this collection but answer with the
@@ -170,24 +171,24 @@ def _path_text(path: bytes | str) -> str:
     return path
 
 
+def _matches(protocol: VendorProtocol, data: bytes) -> bool:
+    if protocol.compx17:
+        return compx.is_battery_reply(data)
+    return all(len(data) > i and data[i] == value for i, value in protocol.expect)
+
+
 def _read_until(handle, length: int, protocol: VendorProtocol,
                 timeout_ms: int = 700) -> bytes:
     """Reads input reports until one matches the protocol's signature."""
     deadline = time.monotonic() + timeout_ms / 1000.0
     last = b""
     while time.monotonic() < deadline:
-        try:
-            report = handle.read(length, timeout_ms=80)
-        except OSError as exc:
-            raise HidVendorError(f"读取失败：{exc}") from exc
+        report = handle.read(length, timeout_ms=80)
         if not report:
             continue
         data = bytes(report)
         last = data
-        if not protocol.expect:
-            return data
-        if all(len(data) > offset and data[offset] == value
-               for offset, value in protocol.expect):
+        if _matches(protocol, data):
             return data
     return last
 
@@ -195,7 +196,10 @@ def _read_until(handle, length: int, protocol: VendorProtocol,
 def _query(handle, protocol: VendorProtocol) -> bytes:
     """Sends one request and returns the response."""
     body = bytes([protocol.report_id] + list(protocol.payload))
-    body = (body + bytes(protocol.length))[:protocol.length]
+    if len(body) > protocol.length:
+        raise HidVendorError("请求长度超过报告长度")
+    body = body.ljust(protocol.length, b"\x00")
+    invalid = False
 
     for _ in range(max(1, protocol.retries)):
         # Drop stale input reports before the request. Without this a
@@ -207,30 +211,31 @@ def _query(handle, protocol: VendorProtocol) -> bytes:
             except OSError:
                 break
 
-        try:
-            if protocol.mode == "feature":
-                handle.send_feature_report(body)
-                time.sleep(protocol.wait_ms / 1000.0)
-                answer = bytes(handle.get_feature_report(protocol.report_id,
-                                                        protocol.length))
-                if protocol.expect and not all(
-                        len(answer) > offset and answer[offset] == value
-                        for offset, value in protocol.expect):
-                    continue
-                return answer
-            handle.write(body)
-        except OSError as exc:
-            raise HidVendorError(f"写入失败：{exc}") from exc
-
+        feature = protocol.mode == "feature"
+        written = handle.send_feature_report(body) if feature else handle.write(body)
+        if isinstance(written, int) and written < len(body):
+            raise HidVendorError("查询请求未完整写入")
         time.sleep(protocol.wait_ms / 1000.0)
-        answer = _read_until(handle, protocol.length, protocol)
+        if feature:
+            answer = bytes(handle.get_feature_report(protocol.report_id, protocol.length))
+        else:
+            answer = _read_until(handle, protocol.length, protocol)
         if answer:
-            return answer
-    raise HidVendorError("设备没有响应")
+            if _matches(protocol, answer):
+                return answer
+            invalid = True
+    if invalid:
+        raise HidVendorError("收到回复，但帧格式、校验或电量值无效")
+    raise TimeoutError(f"查询 {protocol.retries} 次均无响应")
 
 
 def _parse(protocol: VendorProtocol, answer: bytes) -> tuple[int, bool]:
     """Turns a response into a percentage and a charging flag."""
+    if protocol.compx17:
+        parsed = compx.parse(answer)
+        if parsed is None:
+            raise HidVendorError("Compx 回复格式、校验或电量值无效")
+        return parsed
     if len(answer) <= protocol.level_offset:
         raise HidVendorError("回复长度不足")
     raw = answer[protocol.level_offset]
@@ -287,7 +292,7 @@ def read_vxe_keyboards() -> list[HidBatteryDevice]:
         path = _path_text(raw_path)
         cache_key = path.lower()
         cached = _VXE_CACHE.get(cache_key)
-        if cached is not None:
+        if cached is not None and not hidsupport.diagnosing():
             age = time.monotonic() - cached[0]
             if cached[1] is not None and age < _VXE_OK_TTL:
                 found.append(cached[1])
@@ -298,10 +303,12 @@ def read_vxe_keyboards() -> list[HidBatteryDevice]:
         try:
             handle = hid.device()
             hidsupport.open_interface(handle, raw_path)
-        except OSError:
+        except OSError as exc:
+            hidsupport.record_probe(dev, "VXE 键盘", f"无法打开接口：{exc}")
             continue
 
         reading = None
+        error: Exception | str | None = TimeoutError("等待键盘状态 2 秒无响应")
         try:
             # Drop reports left over from an earlier command, then ask.
             for _ in range(8):
@@ -310,15 +317,14 @@ def read_vxe_keyboards() -> list[HidBatteryDevice]:
             handle.write(_vxe_request())
             deadline = time.monotonic() + _VXE_READ_TIMEOUT
             while time.monotonic() < deadline:
-                try:
-                    answer = handle.read(64, timeout_ms=150)
-                except OSError:
-                    break
+                answer = handle.read(64, timeout_ms=150)
                 if not answer:
                     continue
                 parsed = _vxe_percent(bytes(answer))
                 if parsed is None:
+                    error = "收到回复，但键盘状态无效"
                     continue
+                error = None
                 percent, charging = parsed
                 name = (dev.get("product_string") or "VXE 键盘")
                 for suffix in (" 2.4G Dongle", " Dongle", " 2.4G"):
@@ -334,14 +340,15 @@ def read_vxe_keyboards() -> list[HidBatteryDevice]:
                     product_id=dev.get("product_id", 0),
                 )
                 break
-        except OSError:
-            pass
+        except OSError as exc:
+            error = exc
         finally:
             try:
                 handle.close()
             except Exception:
                 pass
 
+        hidsupport.record_probe(dev, "VXE 键盘", error)
         _VXE_CACHE[cache_key] = (time.monotonic(), reading)
         if reading is not None:
             found.append(reading)
@@ -359,13 +366,15 @@ def read_devices() -> list[HidBatteryDevice]:
         try:
             handle = hid.device()
             hidsupport.open_interface(handle, dev.get("path", b""))
-        except OSError:
+        except OSError as exc:
+            hidsupport.record_probe(dev, protocol.name, f"无法打开接口：{exc}")
             continue
 
         try:
             answer = _query(handle, protocol)
             percent, charging = _parse(protocol, answer)
-        except HidVendorError:
+        except (HidVendorError, OSError) as exc:
+            hidsupport.record_probe(dev, protocol.name, exc)
             continue
         finally:
             try:
@@ -374,7 +383,9 @@ def read_devices() -> list[HidBatteryDevice]:
                 pass
 
         if percent <= 0:
+            hidsupport.record_probe(dev, protocol.name, "回复电量为 0，设备可能休眠")
             continue
+        hidsupport.record_probe(dev, protocol.name)
         name = dev.get("product_string") or protocol.name
         # A receiver often reports the same product string for every
         # paired device. Fall back to the protocol name in that case.

@@ -79,6 +79,9 @@ _add(0x33E4, (0x3854,), "G-Wolves Lycan", KIND_MOUSE, "G-Wolves", "compx17")
 _add(0x320F, (0x5055,), "VXE R1 SE+ 接收器", KIND_MOUSE, "VXE", "compx17")
 _add(0x3537, (0x2106,), "VXE R1 SE+ 接收器", KIND_MOUSE, "VXE", "compx17")
 
+# AJAZZ magnetic keyboard, USB GET_DEVICE_INFO.
+_add(0x0C45, (0x8043,), "AK980 MAX", KIND_KEYBOARD, "AJAZZ", "ak980")
+
 # ----------------------------------------------------------------------
 # AULA / LEOBOG / 狼蛛 — the 20 byte frame. The receiver product id
 # 0xFA09 is shared by several brands, so one entry lists them all.

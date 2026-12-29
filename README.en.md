@@ -30,10 +30,13 @@ BatteryTray reads supported USB receivers directly and uses battery information 
 | --- | --- |
 | Wireless mice | Razer Viper V3 Pro, ASUS ROG Keris Wireless AimPoint, Logitech HID++ 2.0, ATK, VXE and VGN |
 | Wireless keyboards | Selected Logitech, ASUS ROG, Keychron and AULA models |
+| AJAZZ AK980 MAX | Experimental USB support in 2.3.1 for `0C45:8043`. Battery level and charging state still need hardware verification. |
 | Headsets | Bluetooth models that report charge to Windows, including Sony WH-CH720N |
 | Game controllers | Wireless Xbox controllers report charge in steps through XInput |
 
 Selected Razer mice and the ROG Keris Wireless AimPoint also support DPI, polling rate and button settings. See the [device list in Chinese](README.md#支持的设备) for more models. If your device is missing, open **设置 → 诊断** and review the diagnostic report before sharing it in an [issue](https://github.com/HaonanBian/BatteryTray/issues).
+
+In 2.3.1, check **结论** first. **协议未适配** means no battery protocol matched. You can ignore this for devices without a battery. **请求超时** means the request timed out. Wake the device and try again. **读取失败** means the interface could not be accessed, the query failed or the reply was invalid. Include the device ID, interface and reason when reporting a problem.
 
 ## How long will the battery last, and when will it be full?
 

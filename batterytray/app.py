@@ -196,16 +196,25 @@ def collect_devices(config: Config) -> tuple[list[Device], list[str]]:
 
 
 def _collect_devices_inner(config: Config, devices: list[Device],
-                           failures: list[str]) -> tuple[list[Device], list[str]]:
-    """The body of :func:`collect_devices`, inside a shared enumeration."""
-    for read in (_read_razer, _read_asus, _read_logitech, _read_hidvendor,
-                 _read_vendor2, _read_xbox, _read_bluetooth):
+                           failures: list[str], readings=None) -> tuple[list[Device], list[str]]:
+    """Merge a live poll or the diagnostic report's existing snapshot."""
+    for name, read in (("razer", _read_razer), ("asus", _read_asus),
+                       ("logitech", _read_logitech), ("hidvendor", _read_hidvendor),
+                       ("vendor2", _read_vendor2), ("xbox", _read_xbox),
+                       ("bluetooth", _read_bluetooth)):
         try:
-            found = read()
+            if readings is None:
+                found = read()
+            else:
+                raw = readings.get(name, [])
+                if raw and isinstance(raw[0], Exception):
+                    failures.append(f"{name}: {raw[0]}")
+                    continue
+                found = read(raw)
         except Exception as error:
             # The driver did not manage to answer. The other drivers are
             # still asked, so that the devices they know about are shown.
-            failures.append(f"{read.__name__[6:]}: {error}")
+            failures.append(f"{name}: {error}")
             continue
         # The same peripheral can be found by two drivers, e.g. when it is
         # reachable over both a 2.4G receiver and a cable. The first
@@ -226,7 +235,7 @@ def _collect_devices_inner(config: Config, devices: list[Device],
     # so that a machine that denies them still shows its other devices. The
     # reason is picked up here and reported, because otherwise the user sees
     # an empty list without any clue.
-    if hidsupport.failure_count() and not any(
+    if readings is None and hidsupport.failure_count() and not any(
             failure.startswith("hid") for failure in failures):
         failures.append(f"hid: {hidsupport.last_error()}")
 
@@ -249,10 +258,10 @@ def _collect_devices_inner(config: Config, devices: list[Device],
     return devices, failures
 
 
-def _read_razer() -> list[Device]:
+def _read_razer(readings=None) -> list[Device]:
     """Reads the Razer mice."""
     found: list[Device] = []
-    for razer_device in razer.read_devices():
+    for razer_device in razer.read_devices() if readings is None else readings:
         found.append(Device(
             name=razer_device.name,
             # A sleeping mouse has no battery level to show.
@@ -268,10 +277,10 @@ def _read_razer() -> list[Device]:
     return found
 
 
-def _read_asus() -> list[Device]:
+def _read_asus(readings=None) -> list[Device]:
     """Reads the ASUS mice."""
     found: list[Device] = []
-    for asus_device in asusmouse.read_devices():
+    for asus_device in asusmouse.read_devices() if readings is None else readings:
         found.append(Device(
             name=asus_device.name,
             percent=asus_device.percent,
@@ -285,10 +294,10 @@ def _read_asus() -> list[Device]:
     return found
 
 
-def _read_logitech() -> list[Device]:
+def _read_logitech(readings=None) -> list[Device]:
     """Reads the Logitech devices."""
     found: list[Device] = []
-    for logitech_device in logitech.read_devices():
+    for logitech_device in logitech.read_devices() if readings is None else readings:
         found.append(Device(
             name=logitech_device.name,
             percent=logitech_device.percent,
@@ -301,10 +310,10 @@ def _read_logitech() -> list[Device]:
     return found
 
 
-def _read_hidvendor() -> list[Device]:
+def _read_hidvendor(readings=None) -> list[Device]:
     """Reads the mice of the simple vendor protocols."""
     found: list[Device] = []
-    for vendor_device in hidvendor.read_devices():
+    for vendor_device in hidvendor.read_devices() if readings is None else readings:
         found.append(Device(
             name=vendor_device.name,
             percent=vendor_device.percent,
@@ -317,10 +326,10 @@ def _read_hidvendor() -> list[Device]:
     return found
 
 
-def _read_vendor2() -> list[Device]:
+def _read_vendor2(readings=None) -> list[Device]:
     """Reads the mice of the documented vendor protocols."""
     found: list[Device] = []
-    for extra_device in vendor2.read_devices():
+    for extra_device in vendor2.read_devices() if readings is None else readings:
         found.append(Device(
             name=extra_device.name,
             percent=extra_device.percent,
@@ -332,7 +341,7 @@ def _read_vendor2() -> list[Device]:
     return found
 
 
-def _read_xbox() -> list[Device]:
+def _read_xbox(readings=None) -> list[Device]:
     """Reads the controllers that XInput knows about.
 
     A controller that is reached over a cable or a wireless adapter has
@@ -340,7 +349,7 @@ def _read_xbox() -> list[Device]:
     """
     found: list[Device] = []
     connections = {True: "无线连接", False: "有线连接", None: "已连接"}
-    for pad in xbox.read_devices():
+    for pad in xbox.read_devices() if readings is None else readings:
         found.append(Device(
             name=pad.name,
             percent=pad.percent,
@@ -352,10 +361,10 @@ def _read_xbox() -> list[Device]:
     return found
 
 
-def _read_bluetooth() -> list[Device]:
+def _read_bluetooth(readings=None) -> list[Device]:
     """Reads the Bluetooth peripherals."""
     found: list[Device] = []
-    for bt_device in bluetooth.read_devices():
+    for bt_device in bluetooth.read_devices() if readings is None else readings:
         connected = getattr(bt_device, "connected", True)
         found.append(Device(
             name=bt_device.name,

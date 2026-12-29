@@ -37,6 +37,7 @@ References:
 
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -48,17 +49,17 @@ from . import hidsupport
 # saw. A mouse that does not answer leaves no other trace, and a report
 # that only says "0 devices" cannot be acted on, so the outcome of each
 # interface is written down for the diagnostic report.
-_attempts: list[str] = []
+_attempts = threading.local()
 
 
 def last_attempts() -> tuple[str, ...]:
     """The outcome of the control interfaces of the last read."""
-    return tuple(_attempts)
+    return tuple(getattr(_attempts, "lines", ()))
 
 
 def _note(text: str) -> None:
     """Writes down what happened with one control interface."""
-    _attempts.append(text)
+    _attempts.lines.append(text)
 
 
 def _interface_label(dev: dict) -> str:
@@ -220,6 +221,10 @@ class AsusMouseAsleep(AsusMouseError):
     """The mouse did not answer because it is asleep."""
 
 
+class AsusMouseTimeout(AsusMouseError, TimeoutError):
+    """No input at all before the deadline."""
+
+
 @dataclass(frozen=True)
 class AsusDpiStage:
     """One DPI stage of the mouse."""
@@ -363,6 +368,7 @@ class AsusMouseController:
             raise AsusMouseError(f"{label}失败：{exc}") from exc
 
         empty = False
+        received = False
         for _ in range(25):
             time.sleep(0.02)
             try:
@@ -371,6 +377,7 @@ class AsusMouseController:
                 raise AsusMouseError(f"{label}失败：{exc}") from exc
             if not answer:
                 continue
+            received = True
             data = bytes(answer)
             if len(data) < 3:
                 continue
@@ -398,7 +405,9 @@ class AsusMouseController:
 
         if empty:
             raise AsusMouseAsleep(f"{label}失败：鼠标没有响应")
-        raise AsusMouseError(f"{label}失败：鼠标没有响应")
+        if received:
+            raise AsusMouseError(f"{label}失败：未收到匹配的回复")
+        raise AsusMouseTimeout(f"{label}失败：鼠标没有响应")
 
     def _read(self, *args: int, label: str) -> bytes:
         """Sends a read command and returns the answer."""
@@ -859,7 +868,7 @@ def read_devices() -> list[AsusDevice]:
     """
     found: list[AsusDevice] = []
     seen: set[tuple[int, str]] = set()
-    _attempts.clear()
+    _attempts.lines = []
 
     for dev in _candidate_interfaces():
         product_id = dev["product_id"]
@@ -878,6 +887,7 @@ def read_devices() -> list[AsusDevice]:
                 raw_path, product_id,
                 _device_name(product_id, dev.get("product_string") or ""))
         except AsusMouseError as error:
+            hidsupport.record_probe(dev, "ASUS", error)
             _note(f"{label}: 打不开（{error}）")
             continue
 
@@ -891,19 +901,23 @@ def read_devices() -> list[AsusDevice]:
                 # The mouse is switched off or asleep. It answers with an
                 # empty report instead of a level, which is not a failure
                 # of the protocol but a device that is not awake.
+                hidsupport.record_probe(dev, "ASUS", "收到空回复，鼠标可能休眠")
                 _note(f"{label}: 鼠标在睡觉，没有电量")
                 continue
             except AsusMouseError as error:
                 # The interface did not answer at all. This is what a
                 # collection that does not carry the commands looks like,
                 # so the next candidate is tried.
+                hidsupport.record_probe(dev, "ASUS", error)
                 _note(f"{label}: 读不到电量（{error}）")
                 continue
             if percent <= 0:
                 # A zero reading usually means the mouse is asleep rather
                 # than genuinely empty.
+                hidsupport.record_probe(dev, "ASUS", "回复电量为 0，鼠标可能休眠")
                 _note(f"{label}: 电量报 0，鼠标可能在睡觉")
                 continue
+            hidsupport.record_probe(dev, "ASUS")
             _note(f"{label}: 电量={percent}")
 
             # The polling rate and the DPI are optional: a mouse that does

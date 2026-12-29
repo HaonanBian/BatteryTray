@@ -514,17 +514,16 @@ def _read_address(dev_info: wt.HANDLE, info: SP_DEVINFO_DATA) -> str:
 def _classify(name: str, kind_hint: str | None = None) -> str:
     """Guesses what kind of peripheral a node belongs to.
 
-    The name is only a hint: a mouse can be called "ROG KERIS WIRELESS
-    AIMPOINT" and a gamepad "Xbox Wireless Controller", so the class of
-    device reported by the Bluetooth stack wins whenever it is available.
+    Audio profile nodes are unambiguous even when the registry describes
+    a different function of the same device. Otherwise prefer the class.
     """
+    lowered = name.lower()
+    if any(profile in lowered for profile in ("hands-free", "hands free", "a2dp")):
+        return "headset"
     if kind_hint:
         return kind_hint
 
-    lowered = name.lower()
-    if "hands-free" in lowered or "hands free" in lowered:
-        return "headset"
-    if "a2dp" in lowered or "audio" in lowered:
+    if "audio" in lowered:
         return "headset"
     if "controller" in lowered or "gamepad" in lowered:
         return "controller"
@@ -583,7 +582,8 @@ def _kind_from_class_of_device(values: dict[str, object]) -> str:
     """Derives the kind of a device from its class of device values."""
     # A HID device reports its type in the LE appearance.
     appearance = values.get("LEAppearance")
-    if isinstance(appearance, int):
+    # Subcategory numbers are reused across appearance categories.
+    if isinstance(appearance, int) and (appearance & ~0x3F) == 0x03C0:
         subcategory = appearance & 0x3F
         if subcategory == HID_SUB_MOUSE:
             return "mouse"
