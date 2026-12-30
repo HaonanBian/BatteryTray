@@ -2251,6 +2251,8 @@ def report_hardware(monkeypatch):
             if timeout_ms == 1:
                 return []
             response = replies[self.path]
+            if isinstance(response, dict):
+                response = response[written[-1]]
             if isinstance(response, Exception):
                 raise response
             return response
@@ -5119,6 +5121,196 @@ def _report_hid(vid, pid, name, page, usage, collection):
     return dict(vendor_id=vid, product_id=pid, product_string=name,
                 usage_page=page, usage=usage, interface_number=1,
                 path=f"hid#vid_{vid:04x}&pid_{pid:04x}&{collection}#private".encode())
+
+
+_MCHOSE_IDENTIFY = b"\x13\x05\x01" + bytes(16) + b"\x19"
+_MCHOSE_BATTERY = b"\x13\x4a\x01" + bytes(16) + b"\x5e"
+
+
+def _mchose_keyboard_reply(payload):
+    data = bytes.fromhex(payload).ljust(19, b"\x00")
+    return data + bytes([sum(data) & 0xFF])
+
+
+@pytest.fixture
+def eweadn_hardware(report_hardware):
+    """The reported EWEADN collections and the separate MCHOSE receiver."""
+    hw = report_hardware
+    hw.interfaces[:] = [
+        _report_hid(0x3554, 0xF517, "EWEADN 8K", page, usage, f"MI_01&Col{i:02}")
+        for i, (page, usage) in enumerate([
+            (0xFF05, 0), (0xFF03, 0), (0x000C, 1), (1, 0x80),
+            (0xFF02, 2), (0xFF04, 2), (0xFF06, 2),
+        ], 1)
+    ]
+    hw.interfaces.append(dict(_report_hid(0x3554, 0xF517, "EWEADN 8K", 1, 6, "MI_02"),
+                              interface_number=2))
+    for page, collection in [(0xFF02, "MI_01&Col01"), (0xFF04, "MI_01&Col06")]:
+        hw.interfaces.append(_report_hid(0x41E4, 0x2001, "MCHOSE 2.4G Wireless",
+                                         page, 2, collection))
+    hw.target = hw.interfaces[4]
+    hw.mouse = hw.target["path"]
+    hw.replies[hw.mouse] = _compx_answer(61, 1)
+    hw.keyboard = hw.interfaces[8]["path"]
+    hw.replies[hw.keyboard] = {
+        _MCHOSE_IDENTIFY: _mchose_keyboard_reply("13 05 01 00 0A 03 00 00 00 01 15"),
+        _MCHOSE_BATTERY: _mchose_keyboard_reply("13 4A 01 00 02 24 01"),
+    }
+    return hw
+
+
+def test_eweadn_requires_the_reported_product_and_collection(eweadn_hardware):
+    hw = eweadn_hardware
+    dev = hw.target
+    assert [d for d, _ in hidvendor._candidate_interfaces()] == [dev]
+    assert [d["path"] for d, _ in vendor2._candidate_interfaces()] == [hw.keyboard]
+    assert devices.lookup(0x3554, 0xF517) is None  # shared with other brands
+    hw.interfaces[:] = [
+        dict(dev, product_string=name)
+        for name in ("Scyrox Turbo 8K", "EWEADN 8K Pro", "", None)
+    ] + [dict(dev, vendor_id=0xFFFF), dict(dev, product_id=0xF518),
+         dict(dev, usage_page=0xFF04), dict(dev, usage=1), dict(dev, usage=None),
+         dict(dev, interface_number=2), dict(dev, path=b"MI_02&Col05"),
+         dict(dev, path=b"MI_01&Col06"), dict(dev, path=b"MI_01&Col050"),
+         dict(dev, path=b"unknown")]
+    assert not hidvendor.read_devices()
+    assert not hw.opened and not hw.written
+
+
+def test_eweadn_diagnostics_keep_the_mchose_receiver_separate(eweadn_hardware):
+    hw = eweadn_hardware
+    text = hw.report()
+    assert hw.opened == [hw.mouse, hw.keyboard]
+    assert hw.written == [b"\x08\x04" + bytes(14) + b"\x49",
+                          _MCHOSE_IDENTIFY, _MCHOSE_BATTERY]
+    assert "[协议未适配]" not in text and "[读取失败]" not in text
+    final = text.split("5. 应用最终显示的设备")[-1]
+    assert "EWEADN 8K  电量=61 连接=True 类型=mouse" in final
+    assert "MCHOSE G75 Pro 键盘  电量=36 连接=True 类型=keyboard" in final
+    assert "#private" not in text
+
+
+def test_eweadn_and_vxe_read_their_own_levels(eweadn_hardware):
+    hw = eweadn_hardware
+    other = _report_hid(0x3554, 0xF58A, "VXE NordicMouse 1K Dongle",
+                        0xFF02, 2, "MI_01&Col05")
+    hw.interfaces.append(other)
+    hw.target.update(interface_number=-1, path=hw.mouse.lower())
+    hw.replies[hw.target["path"]] = _compx_answer(61, 1)
+    readings = hidvendor.read_devices()
+    assert [(d.product_id, d.percent, d.charging) for d in readings] == [
+        (0xF517, 61, True), (0xF58A, 48, False)]
+    assert hw.opened == [hw.mouse.lower(), other["path"]]
+
+
+@pytest.mark.parametrize("response, status", [
+    (b"", "请求超时"),
+    (_compx_answer(0), "读取失败"),  # exact echo
+    (_compx_answer(101), "读取失败"),
+    (_compx_answer(61)[:-1] + b"\x00", "读取失败"),
+    (_compx_answer(61)[:-1], "读取失败"),
+    (_compx_answer(61) + b"\x00", "读取失败"),
+])
+def test_eweadn_rejects_bad_answers(eweadn_hardware, response, status):
+    hw = eweadn_hardware
+    hw.replies[hw.mouse] = response
+    text = hw.report()
+    assert f"[{status}] EWEADN 8K 3554:F517 MI_01&Col05" in text
+    assert "EWEADN" not in text.split("5. 应用最终显示的设备")[-1]
+    assert hw.written == [b"\x08\x04" + bytes(14) + b"\x49"] * 3 + [
+        _MCHOSE_IDENTIFY, _MCHOSE_BATTERY]
+    assert "MCHOSE G75 Pro 键盘  电量=36" in text
+
+
+@pytest.mark.parametrize("fields, valid", [
+    ("85 08 75 08 95 10 81 02 91 02", True),
+    ("85 08 75 08 95 08 81 02 81 02 A4 85 09 91 02 B4 95 10 91 02", True),
+    ("85 13 75 08 95 13 81 02 91 02", False),  # MCHOSE's 20-byte report
+    ("85 09 75 08 95 10 81 02 91 02", False),
+    ("85 08 75 08 95 10 81 02 95 13 91 02", False),
+    ("85 08 75 08 95 0F 81 02 95 10 91 02", False),
+    ("85 08 75 08 95 10 81 02 B1 02", False),  # feature, no output
+    ("85 08 75 08 95 10 81 02 91", False),
+    ("", False),
+])
+def test_eweadn_checks_report_08_before_writing(eweadn_hardware, monkeypatch, fields, valid):
+    hw = eweadn_hardware
+    descriptor = bytes.fromhex("06 02 FF 09 02 A1 01 " + fields + " C0") if fields else b""
+    monkeypatch.setattr(hidsupport.hid.device, "get_report_descriptor",
+                        lambda self: list(descriptor), raising=False)
+    with hidsupport.capture_probes() as probes:
+        readings = hidvendor.read_devices()
+    assert hw.opened == [hw.mouse]
+    if valid:
+        assert readings == [hidvendor.HidBatteryDevice(
+            "EWEADN 8K", 61, True, "mouse", "2.4G", 0xF517)]
+        assert hw.written == [b"\x08\x04" + bytes(14) + b"\x49"]
+    else:
+        assert not hw.written and not readings
+        assert probes[0].status == "读取失败" and "未发送查询" in probes[0].detail
+
+
+def test_mchose_keyboard_collection_is_strict(eweadn_hardware):
+    hw = eweadn_hardware
+    dev = hw.interfaces[8]
+    hw.interfaces[:] = [
+        dict(dev, product_string="EWEADN 8K"), dict(dev, product_string=None),
+        dict(dev, product_id=0x2002), dict(dev, vendor_id=0x3554),
+        dict(dev, usage_page=0xFF04), dict(dev, usage=None), dict(dev, usage=1),
+        dict(dev, path=b"MI_01&Col05"), dict(dev, path=b"MI_02&Col01"),
+        dict(dev, interface_number=2), dict(dev, path=b"unknown"),
+    ]
+    assert not vendor2.read_devices()
+    assert not hw.opened and not hw.written
+
+
+@pytest.mark.parametrize("report, count, valid", [(0x13, 19, True), (8, 16, False),
+                                                  (0x13, 16, False), (8, 19, False)])
+def test_mchose_keyboard_requires_its_own_report(eweadn_hardware, monkeypatch,
+                                                report, count, valid):
+    hw = eweadn_hardware
+    descriptor = [0x85, report, 0x75, 8, 0x95, count, 0x81, 2, 0x91, 2]
+    monkeypatch.setattr(hidsupport.hid.device, "get_report_descriptor",
+                        lambda self: descriptor, raising=False)
+    replies = hw.replies[hw.keyboard]
+    replies[_MCHOSE_IDENTIFY] = _mchose_keyboard_reply("13 05 01 00 06 0A 00 00 00 00 18")
+    replies[_MCHOSE_BATTERY] = _mchose_keyboard_reply("13 4A 01 00 02 64 11")
+    readings = vendor2.read_devices()
+    if valid:
+        assert hw.written == [_MCHOSE_IDENTIFY, _MCHOSE_BATTERY]
+        assert [(d.name, d.kind, d.percent, d.charging) for d in readings] == [
+            ("MCHOSE G98 V2 键盘", "keyboard", 100, True)]
+    else:
+        assert not hw.written and not readings
+
+
+@pytest.mark.parametrize("command, response, detail", [
+    (_MCHOSE_IDENTIFY, b"", "请求超时"),
+    (_MCHOSE_IDENTIFY, _MCHOSE_IDENTIFY, "读取失败"),
+    (_MCHOSE_IDENTIFY, _mchose_keyboard_reply("13 05 01 00 06 03 00 00 00 01 FF"),
+     "未识别迈从键盘型号"),
+    (_MCHOSE_IDENTIFY, _mchose_keyboard_reply("13 05 01 00 05 03 00 00 00 01 15"),
+     "读取失败"),
+    (_MCHOSE_IDENTIFY, _mchose_keyboard_reply("13 05 01 00 06 03 00 00 00 01 15")[:-1]
+     + b"\x00", "读取失败"),
+    (_MCHOSE_BATTERY, b"", "请求超时"),
+    (_MCHOSE_BATTERY, _MCHOSE_BATTERY, "读取失败"),
+    (_MCHOSE_BATTERY, _mchose_keyboard_reply("13 4A 01 00 02 65 10"), "读取失败"),
+    (_MCHOSE_BATTERY, _mchose_keyboard_reply("13 4A 01 00 02 23 10")[:-1], "读取失败"),
+    (_MCHOSE_BATTERY, _mchose_keyboard_reply("13 4A 01 00 02 23 10")[:-1] + b"\x00",
+     "读取失败"),
+    (_MCHOSE_BATTERY, _mchose_keyboard_reply("13 0A 01 00 04 00 33 10"), "读取失败"),
+])
+def test_mchose_keyboard_failures_do_not_hide_the_mouse(eweadn_hardware,
+                                                        command, response, detail):
+    hw = eweadn_hardware
+    hw.replies[hw.keyboard][command] = response
+    text = hw.report()
+    assert "MCHOSE 2.4G Wireless 41E4:2001 MI_01&Col01" in text and detail in text
+    final = text.split("5. 应用最终显示的设备")[-1]
+    assert "MCHOSE" not in final and "EWEADN 8K  电量=61" in final
+    expected = [_MCHOSE_IDENTIFY] + ([_MCHOSE_BATTERY] if command == _MCHOSE_BATTERY else [])
+    assert hw.written[1:] == expected
 
 
 def test_ak980_selects_only_the_matching_command_collection(monkeypatch):

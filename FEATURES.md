@@ -1,6 +1,6 @@
 # BatteryTray 功能介绍
 
-> [下载稳定版](https://github.com/HaonanBian/BatteryTray/releases/latest) · [English guide](README.en.md) · [返回首页](README.md)
+> [下载 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [English guide](README.en.md) · [返回首页](README.md)
 
 ![托盘图标](assets/batterytray.png)
 

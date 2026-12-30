@@ -17,6 +17,7 @@ would be lost. The counter lets the app report it.
 
 from __future__ import annotations
 
+import re
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -166,3 +167,56 @@ def open_interface(handle, path: bytes | str) -> None:
     if isinstance(path, str):
         path = path.encode("utf-8", errors="surrogateescape")
     handle.open_path(path)
+
+
+def matches_ff02_collection(dev: dict, product: str, collection: int) -> bool:
+    """Verify the product and Windows MI_01 collection before opening a receiver."""
+    path = dev.get("path") or ""
+    if isinstance(path, bytes):
+        path = path.decode("utf-8", errors="replace")
+    return ((dev.get("product_string") or "").strip().casefold() == product.casefold()
+            and dev.get("usage_page") == 0xFF02 and dev.get("usage") == 2
+            and dev.get("interface_number") in (None, -1, 1)
+            and re.search(rf"(?:^|&)mi_01&col{collection:02x}(?:#|$)", path, re.I) is not None)
+
+
+def supports_io_report(handle, expected_id: int, length_bytes: int) -> bool:
+    """Check both HID report directions when the backend provides a descriptor."""
+    get_descriptor = getattr(handle, "get_report_descriptor", None)
+    if get_descriptor is None:
+        return True
+    descriptor = bytes(get_descriptor() or b"")
+    report_id = size = count = depth = 0
+    stack = []
+    bits = {0x80: 0, 0x90: 0}  # Input, Output (including padding fields)
+    pos = 0
+    while pos < len(descriptor):
+        prefix = descriptor[pos]
+        pos += 1
+        length = (0, 1, 2, 4)[prefix & 3]
+        if prefix == 0xFE or pos + length > len(descriptor):
+            return False  # unsupported long item or truncated short item
+        value = int.from_bytes(descriptor[pos:pos + length], "little")
+        pos += length
+        tag = prefix & 0xFC
+        if tag == 0xA0:  # Collection
+            depth += 1
+        elif tag == 0xC0:  # End Collection
+            if not depth:
+                return False
+            depth -= 1
+        elif tag == 0x84:  # Report ID
+            report_id = value
+        elif tag == 0x74:  # Report Size, in bits
+            size = value
+        elif tag == 0x94:  # Report Count
+            count = value
+        elif tag == 0xA4:  # Push global state
+            stack.append((report_id, size, count))
+        elif tag == 0xB4:  # Pop global state
+            if not stack:
+                return False
+            report_id, size, count = stack.pop()
+        elif report_id == expected_id and tag in bits:
+            bits[tag] += size * count
+    return not depth and not stack and bits[0x80] == bits[0x90] == (length_bytes - 1) * 8

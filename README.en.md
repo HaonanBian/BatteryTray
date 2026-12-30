@@ -1,6 +1,6 @@
 # BatteryTray
 
-[中文说明](README.md) · [Download for Windows](https://github.com/HaonanBian/BatteryTray/releases/latest) · [Report a device issue](https://github.com/HaonanBian/BatteryTray/issues)
+[中文说明](README.md) · [Download 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [Report a device issue](https://github.com/HaonanBian/BatteryTray/issues)
 
 Check your wireless mouse, keyboard, Bluetooth headset and game controller batteries in the Windows system tray. Keep one icon per device or just the one with the lowest charge. BatteryTray alerts you at 20% by default.
 
@@ -8,9 +8,9 @@ Check your wireless mouse, keyboard, Bluetooth headset and game controller batte
 
 ## Get started
 
-[Version 2.3.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.1) fixes battery queries for some VXE, VGN and ATK mice and improves Bluetooth headset detection. To update an existing installation, right-click the tray icon and choose **检查更新** (Check for updates).
+[Version 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) keeps the classic interface and adds experimental battery readings for EWEADN 8K mice and selected MCHOSE 2.4G keyboards. To stay on 2.x, use the downloads below. **检查更新** (Check for updates) offers [3.0.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.1).
 
-1. Open the [latest release](https://github.com/HaonanBian/BatteryTray/releases/latest). Choose the **Setup** executable for an installer, the **portable ZIP** for a folder you can move, or the standalone **BatteryTray** executable to run it directly.
+1. Open the [2.3.2 release](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2). Choose the **Setup** executable for an installer, the **portable ZIP** for a folder you can move, or the standalone **BatteryTray** executable to run it directly.
 2. Look for a ring icon near the Windows clock. If it is hidden, expand the system tray. Click any BatteryTray icon to see all connected devices.
 3. Right-click an icon to change settings. The interface is in Chinese. These menu labels will help you get started.
 
@@ -32,13 +32,15 @@ BatteryTray reads supported USB receivers directly and uses battery information 
 | --- | --- |
 | Wireless mice | Razer Viper V3 Pro, ASUS ROG Keris Wireless AimPoint, Logitech HID++ 2.0, ATK, VXE and VGN |
 | Wireless keyboards | Selected Logitech, ASUS ROG, Keychron and AULA models |
+| EWEADN 8K mouse | Experimental support for `3554:F517`. The product name and interface must also match. Hardware verification is pending. |
+| MCHOSE 2.4G keyboards | Experimental support for `41E4:2001`. Battery queries run only for recognized keyboard models. Hardware verification is pending. |
 | AJAZZ AK980 MAX | Experimental USB support in 2.3.1 for `0C45:8043`. Battery level and charging state still need hardware verification. |
 | Headsets | Bluetooth models that report charge to Windows, including Sony WH-CH720N |
 | Game controllers | Wireless Xbox controllers report charge in steps through XInput |
 
 Selected Razer mice and the ROG Keris Wireless AimPoint also support DPI, polling rate and button settings. See the [device list in Chinese](README.md#支持的设备) for more models. If your device is missing, open **设置 → 诊断** and review the diagnostic report before sharing it in an [issue](https://github.com/HaonanBian/BatteryTray/issues).
 
-In 2.3.1, check **结论** first. **协议未适配** means no battery protocol matched. You can ignore this for devices without a battery. **请求超时** means the request timed out. Wake the device and try again. **读取失败** means the interface could not be accessed, the query failed or the reply was invalid. Include the device ID, interface and reason when reporting a problem.
+In 2.3.1 and later, check **结论** first. **协议未适配** means no battery protocol matched. You can ignore this for devices without a battery. **请求超时** means the request timed out. Wake the device and try again. **读取失败** means the interface could not be accessed, the query failed or the reply was invalid. Include the device ID, interface and reason when reporting a problem.
 
 ## How long will the battery last, and when will it be full?
 

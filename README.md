@@ -1,6 +1,6 @@
 # BatteryTray
 
-[English guide](README.en.md) · [下载最新版](https://github.com/HaonanBian/BatteryTray/releases/latest) · [支持的设备](#支持的设备) · [功能说明](FEATURES.md) · [反馈问题](https://github.com/HaonanBian/BatteryTray/issues)
+[English guide](README.en.md) · [下载 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [支持的设备](#支持的设备) · [功能说明](FEATURES.md) · [反馈问题](https://github.com/HaonanBian/BatteryTray/issues)
 
 在 **Windows 系统托盘**里，点一下就能查看无线鼠标、键盘、蓝牙耳机和游戏手柄的电量。可以给每台设备留一个图标，也可以只显示电量最低的那台。低电量提醒默认在 20% 触发。
 
@@ -10,16 +10,16 @@ Check the battery levels of wireless mice, keyboards, Bluetooth headsets and gam
 
 ## 📥 下载
 
-**[v2.3.1 已发布](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.1)**。已安装旧版的用户可以右键点击托盘图标，选择「检查更新」。
+**[2.3.2 经典版](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2)** 保留 2.x 界面。想留在 2.x，请直接下载下表中的文件。托盘菜单的「检查更新」会提供 [3.0.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.1)。
 
-本版修复了部分 VXE、VGN 和 ATK 鼠标读不到电量、蓝牙耳机被误识别为键盘的问题，新增 AK980 MAX 键盘的 USB 试验性支持。[诊断报告](#诊断)现在会区分协议未适配、请求超时和读取失败。
+本版新增前行者 EWEADN 8K 鼠标和部分迈从 2.4G 键盘的试验性电量读取。两种接收器分别识别，实际读数仍待实机核对。
 
 | 版本 | 文件 | 说明 |
 |------|------|------|
-| **安装版（推荐）** | [`BatteryTray-Setup-2.3.1.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.1/BatteryTray-Setup-2.3.1.exe) | 带安装向导，装完自带开始菜单快捷方式和卸载程序 |
-| **便携版** | [`BatteryTray-2.3.1-portable.zip`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.1/BatteryTray-2.3.1-portable.zip) | 解压即用，免安装 |
+| **安装版（推荐）** | [`BatteryTray-Setup-2.3.2.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.2/BatteryTray-Setup-2.3.2.exe) | 带安装向导，装完自带开始菜单快捷方式和卸载程序 |
+| **便携版** | [`BatteryTray-2.3.2-portable.zip`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.2/BatteryTray-2.3.2-portable.zip) | 解压即用，免安装 |
 
-> 免安装用户也可以直接下载 [`BatteryTray-2.3.1.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.1/BatteryTray-2.3.1.exe)（单文件版，双击即运行）。
+> 免安装用户也可以直接下载 [`BatteryTray-2.3.2.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.2/BatteryTray-2.3.2.exe)（单文件版，双击即运行）。
 >
 > 旧版本见 [Releases](https://github.com/HaonanBian/BatteryTray/releases)。
 
@@ -190,6 +190,8 @@ Windows 把电量写进设备节点后**不会清除**。耳机关机、超出�
 | 罗技无线鼠标 / 键盘 | HID++ 2.0，支持 Unifying/Bolt 接收器下多设备；只读电量 |
 | ATK / VXE / VGN 无线鼠标 | 两种 Nordic 方案，只读电量 |
 | VXE V75 Pro 无线键盘 | 从厂商状态通知读取电量，只读 |
+| 前行者 EWEADN 8K 鼠标 | 试验性支持 `3554:F517`，同时核对产品名和接口，以区分共用编号的其他鼠标。实机电量仍待核对 |
+| 迈从 MCHOSE 2.4G 键盘 | 试验性支持 `41E4:2001`，先识别键盘型号，再查询电量。实机电量和充电状态仍待核对 |
 | AJAZZ AK980 MAX 键盘 | 2.3.1 起试验性支持 USB 设备 `0C45:8043`，仅读取设备信息。电量和充电状态仍待实机核对 |
 | Endgame Gear / VAXEE / ZYGEN | 2.4G 接收器，只读电量 |
 | Nordic nRF 方案无线设备 | 通用 2.4G 接收器，只读电量 |
