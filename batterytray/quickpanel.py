@@ -19,7 +19,7 @@ from PIL import ImageTk
 from .dpi import scale_pixels
 from .dwm import apply_rounded_corners, frame_handle
 from .icon import build_device_icon
-from .widgets import BG, BG_CARD_HOVER, BG_DIVIDER, FG, FG_MUTED
+from .widgets import BG, BG_CARD_HOVER, BG_DIVIDER, FG, FG_MUTED, GlassButton
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
@@ -301,15 +301,22 @@ class DeviceRow(tk.Frame):
 
 
 class QuickPanel(tk.Toplevel):
-    """The vertical device list shown when a tray icon is clicked."""
+    """The vertical device list shown when a tray icon is clicked.
 
-    def __init__(self, master: tk.Misc, on_open=None):
+    The popup deliberately has no heading. Optional shortcuts at the bottom
+    lead to the main window and settings dialog.
+    """
+
+    def __init__(self, master: tk.Misc, on_open=None, *, on_settings=None,
+                 show_main_button: bool = True,
+                 show_settings_button: bool = True):
         super().__init__(master)
 
         self.dpi = master.dpi
         self.family = master.family
         self.number_family = pick_number_family(self)
         self.on_open = on_open
+        self.on_settings = on_settings
         self._rows: list[DeviceRow] = []
         self._visible = False
         self._opened_at = 0.0
@@ -323,11 +330,18 @@ class QuickPanel(tk.Toplevel):
         self.title("BatteryTray 电量")
         self.withdraw()
 
-        self._panel_width = scale_pixels(PANEL_WIDTH + 2, self.dpi)
-        self._panel_height = scale_pixels(ROW_HEIGHT + 2, self.dpi)
-
         self.rows_frame = tk.Frame(self, bg=PANEL_BG)
         self.rows_frame.pack(fill="both", expand=True, padx=1, pady=1)
+
+        self.footer = tk.Frame(self, bg=PANEL_BG)
+        self.main_button = GlassButton(
+            self.footer, "主窗口", self.family, self.dpi,
+            command=self._open_main, background=PANEL_BG)
+        self.settings_button = GlassButton(
+            self.footer, "设置", self.family, self.dpi,
+            command=self._open_settings, background=PANEL_BG)
+        self.set_action_visibility(show_main_button=show_main_button,
+                                   show_settings_button=show_settings_button)
 
         for widget in (self, self.rows_frame):
             widget.bind("<Button-1>", lambda _event: "break")
@@ -337,6 +351,39 @@ class QuickPanel(tk.Toplevel):
     # ------------------------------------------------------------------
     # Content
     # ------------------------------------------------------------------
+
+    def _open_main(self) -> None:
+        """Closes the panel and opens the main window."""
+        self.hide()
+        if self.on_open is not None:
+            self.on_open()
+
+    def _open_settings(self) -> None:
+        """Closes the panel and opens the settings dialog."""
+        self.hide()
+        if self.on_settings is not None:
+            self.on_settings()
+
+    def set_action_visibility(self, *, show_main_button: bool,
+                              show_settings_button: bool) -> None:
+        """Changes which shortcuts are shown in the panel footer."""
+        if show_main_button or show_settings_button:
+            self.footer.pack(fill="x", padx=1, pady=(0, 1))
+        else:
+            self.footer.pack_forget()
+
+        padx = scale_pixels(12, self.dpi)
+        pady = scale_pixels(7, self.dpi)
+        if show_main_button:
+            self.main_button.pack(side="left", padx=padx, pady=pady)
+        else:
+            self.main_button.pack_forget()
+        if show_settings_button:
+            self.settings_button.pack(side="right" if show_main_button else "left",
+                                      padx=padx, pady=pady)
+        else:
+            self.settings_button.pack_forget()
+        self._resize()
 
     def set_devices(self, devices: list, *, show_runtime: bool = True) -> None:
         """Rebuilds one row per connected device."""
@@ -357,7 +404,7 @@ class QuickPanel(tk.Toplevel):
 
         for index, device in enumerate(devices):
             row = DeviceRow(self.rows_frame, self.family, self.number_family,
-                            self.dpi, on_open=self.on_open)
+                            self.dpi, on_open=self._open_main)
             row.update(device, show_runtime=show_runtime)
             row.pack(fill="x")
             self._rows.append(row)
@@ -372,6 +419,10 @@ class QuickPanel(tk.Toplevel):
         width = scale_pixels(PANEL_WIDTH + 2, self.dpi)
         height = max(scale_pixels(ROW_HEIGHT + 2, self.dpi),
                      self.rows_frame.winfo_reqheight() + 2)
+        if self.footer.winfo_manager():
+            # Let the font determine the button height. The extra pixel
+            # preserves the bottom border below the footer.
+            height += self.footer.winfo_reqheight() + 1
         self._panel_width = width
         self._panel_height = height
         self.geometry(f"{width}x{height}")

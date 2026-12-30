@@ -77,6 +77,10 @@ class Config:
     # Estimate time left or time to full in the tray popup. The field
     # name stays for compatibility with existing config files.
     show_mouse_runtime: bool = True
+    # Show the two shortcuts in the single-click tray popup.
+    # Config files saved before these switches were added enable both.
+    show_main_window_button: bool = True
+    show_settings_button: bool = True
 
     @classmethod
     def load(cls) -> "Config":

@@ -1531,11 +1531,27 @@ def test_config_round_trips(tmp_path, monkeypatch):
     config = Config()
     config.poll_interval = 123
     config.include_other_peripherals = True
+    config.show_main_window_button = False
+    config.show_settings_button = False
     config.save()
 
     loaded = Config.load()
     assert loaded.poll_interval == 123
     assert loaded.include_other_peripherals is True
+    assert loaded.show_main_window_button is False
+    assert loaded.show_settings_button is False
+
+
+def test_new_popup_entry_settings_default_to_on(tmp_path, monkeypatch):
+    """An old config without shortcut preferences enables both buttons."""
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    folder = tmp_path / "BatteryTray"
+    folder.mkdir()
+    (folder / "config.json").write_text('{"poll_interval": 45}', encoding="utf-8")
+    config = Config.load()
+    assert config.poll_interval == 45
+    assert config.show_main_window_button is True
+    assert config.show_settings_button is True
 
 
 def test_config_ignores_unknown_keys(tmp_path, monkeypatch):
@@ -2959,11 +2975,19 @@ def test_connected_devices_filters_out_offline_ones():
 # --------------------------------------------------------------------------
 
 
-def test_single_instance_guard_blocks_a_second_holder():
-    # A running copy of the app holds the mutex, so skip rather than fail.
+@pytest.fixture
+def isolated_instance(monkeypatch):
+    """Exercise named OS objects without interacting with the installed app."""
+    from uuid import uuid4
+
+    key = "Local\\BatteryTray-test-" + uuid4().hex
+    monkeypatch.setattr(singleton, "MUTEX_NAME", key + "-mutex")
+    monkeypatch.setattr(singleton, "SHOW_EVENT_NAME", key + "-show")
+
+
+def test_single_instance_guard_blocks_a_second_holder(isolated_instance):
     existing = singleton.acquire()
-    if existing is None:
-        pytest.skip("another instance of the app is running")
+    assert existing is not None
     try:
         assert singleton.acquire() is None
     finally:
@@ -2974,11 +2998,10 @@ def test_single_instance_guard_blocks_a_second_holder():
     second.release()
 
 
-def test_a_second_launch_raises_the_window_of_the_running_copy():
+def test_a_second_launch_raises_the_window_of_the_running_copy(isolated_instance):
     """第二次启动请第一次把窗口调出来，而不是什么都不做。"""
     guard = singleton.acquire()
-    if guard is None:
-        pytest.skip("another instance of the app is running")
+    assert guard is not None
     try:
         assert guard.wait_show(0.01) is False
         thread = threading.Thread(
@@ -3605,6 +3628,36 @@ def test_the_quick_panel_row_says_how_a_level_less_device_is_connected(
     assert row.state_label.cget("text") == "蓝牙连接"
 
 
+def test_glass_button_has_adaptive_lens_and_press_feedback(gui_window):
+    """Buttons keep a rim, reflection and pointer feedback at every DPI."""
+    from types import SimpleNamespace
+
+    from batterytray.widgets import GlassButton
+
+    button = GlassButton(gui_window, "液态玻璃", "Segoe UI", 96.0)
+    button.pack()
+    try:
+        gui_window.update()
+        assert button.find_withtag("glass-rim")
+        assert button.find_withtag("glass-lens")
+        assert button.find_withtag("glass-reflection")
+        assert button.find_withtag("glass-label")
+
+        button._on_enter(SimpleNamespace(x=button.winfo_width() // 2,
+                                         y=button.winfo_height() // 2))
+        assert button.find_withtag("glass-highlight")
+
+        button._on_press(SimpleNamespace(x=button.winfo_width() // 2,
+                                         y=button.winfo_height() // 2))
+        assert button.find_withtag("glass-press")
+
+        button._on_release(SimpleNamespace(x=button.winfo_width() // 2,
+                                           y=button.winfo_height() // 2))
+        assert not button.find_withtag("glass-press")
+    finally:
+        button.destroy()
+
+
 def test_window_posts_work_to_the_tkinter_thread(gui_window):
     """The tray thread must not touch Tk directly."""
     calls = []
@@ -3833,6 +3886,95 @@ def test_quick_panel_shows_a_row_for_every_device(gui_window):
         panel.destroy()
 
 
+@pytest.mark.parametrize("dpi", [96, 120, 144, 192])
+def test_quick_panel_action_buttons_can_be_hidden_independently(
+        gui_window, monkeypatch, dpi):
+    from batterytray.quickpanel import QuickPanel
+
+    monkeypatch.setattr(gui_window, "dpi", dpi)
+    panel = QuickPanel(gui_window, show_main_button=False,
+                       show_settings_button=False)
+    try:
+        panel.set_devices([Device("Mouse", 80, kind="mouse")])
+        panel.show()
+        gui_window.update()
+        assert not panel.footer.winfo_ismapped()
+        height = panel.winfo_height()
+        for main, settings in [(True, False), (True, True), (False, True),
+                               (False, False), (True, True)]:
+            panel.set_action_visibility(show_main_button=main,
+                                        show_settings_button=settings)
+            gui_window.update()
+            assert panel.main_button.winfo_ismapped() == main
+            assert panel.settings_button.winfo_ismapped() == settings
+            assert panel.footer.winfo_ismapped() == (main or settings)
+            if main or settings:
+                assert panel.winfo_height() - height == panel.footer.winfo_height() + 1
+                for button in panel.footer.pack_slaves():
+                    assert button.winfo_height() == button.winfo_reqheight()
+                    right = button.winfo_x() + button.winfo_width()
+                    assert 0 < button.winfo_x() < right < panel.footer.winfo_width()
+            else:
+                assert panel.winfo_height() == height
+    finally:
+        panel.destroy()
+
+
+def test_quick_panel_shortcuts_open_windows_and_apply_settings(
+        gui_window, tmp_path, monkeypatch):
+    from batterytray import settingsdialog
+    from batterytray.app import TrayApp
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    tray = TrayApp(Config())
+    monkeypatch.setattr(gui_window, "app", tray)
+    panel = gui_window.quick_panel
+    was_visible = gui_window.winfo_viewable()
+    opened = []
+
+    def edit(master, config, family, dpi):
+        opened.append((panel.winfo_viewable(), master.winfo_viewable()))
+        dialog = settingsdialog.SettingsDialog(master, config, family, dpi)
+        dialog.main_window_button_var.set(not config.show_main_window_button)
+        if len(opened) == 2:
+            dialog._cancel()
+        else:
+            dialog._confirm()
+        return dialog.result
+
+    def click(button):
+        gui_window.withdraw()
+        panel.show()
+        gui_window.update()
+        assert button.winfo_viewable()
+        button.event_generate("<ButtonPress-1>", x=8, y=8)
+        button.event_generate("<ButtonRelease-1>", x=8, y=8)
+        gui_window.update()
+        assert not panel.winfo_viewable()
+
+    monkeypatch.setattr(settingsdialog, "ask_settings", edit)
+    try:
+        gui_window.set_devices([])
+        click(panel.main_button)
+        assert gui_window.winfo_viewable()
+        # Save, cancel, then save again. A device refresh must keep the choice.
+        for main in (False, False, True):
+            click(panel.settings_button)
+            assert opened[-1] == (False, False)
+            assert Config.load().show_main_window_button is main
+            assert Config.load().show_settings_button is True
+            assert bool(panel.main_button.winfo_manager()) is main
+            gui_window.set_devices([Device("Mouse", 80, kind="mouse")])
+            assert bool(panel.main_button.winfo_manager()) is main
+    finally:
+        panel.hide()
+        panel.set_action_visibility(show_main_button=True,
+                                    show_settings_button=True)
+        if was_visible:
+            gui_window.deiconify()
+        gui_window.update()
+
+
 def test_quick_panel_marks_charging_devices(gui_window):
     from batterytray.quickpanel import QuickPanel
 
@@ -4042,17 +4184,44 @@ def test_tray_menu_has_a_default_item_for_the_panel():
 
     calls = []
     menu = build_menu(
-        Config(), None,
+        Config(show_main_window_button=False, show_settings_button=False), None,
         refresh=lambda: None,
-        show_window=lambda: None,
+        show_window=lambda: calls.append("main"),
         toggle_panel=lambda: calls.append("panel"),
-        open_settings=lambda: None,
+        open_settings=lambda: calls.append("settings"),
         quit_app=lambda: None,
     )
     defaults = [item for item in menu if item.default]
     assert len(defaults) == 1
     defaults[0]._action(None, defaults[0])
     assert calls == ["panel"]
+    # The right-click menu stays usable even when the whole footer is hidden.
+    for label in ("打开主窗口", "设置"):
+        item = next(item for item in menu if item.text == label)
+        item._action(None, item)
+    assert calls == ["panel", "main", "settings"]
+
+
+def test_existing_tray_menu_keeps_saved_popup_settings(tmp_path, monkeypatch):
+    """Changing autostart on an existing icon must not restore old shortcuts."""
+    from unittest.mock import Mock
+    from batterytray import app
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(autostart, "is_enabled", lambda: False)
+    monkeypatch.setattr(autostart, "set_enabled", lambda enabled: True)
+    icon = Mock()
+    monkeypatch.setattr(app.pystray, "Icon", Mock(return_value=icon))
+    tray = app.TrayApp(Config())
+    tray._sync_tray_icons([])
+    tray.apply_config(Config(show_main_window_button=False,
+                             show_settings_button=False))
+    item = next(i for i in icon.menu if i.text == "Start with Windows")
+    item._action(icon, item)
+    saved = Config.load()
+    assert saved.autostart is True
+    assert saved.show_main_window_button is False
+    assert saved.show_settings_button is False
 
 
 # --------------------------------------------------------------------------
@@ -4623,6 +4792,8 @@ def test_the_settings_dialog_keeps_the_settings(gui_window):
         dialog.threshold_var.set(35)
         dialog.notify_var.set(False)
         dialog.repeat_var.set(False)
+        dialog.main_window_button_var.set(False)
+        dialog.settings_button_var.set(False)
         dialog._confirm()
 
         assert dialog.result is not None
@@ -4630,6 +4801,8 @@ def test_the_settings_dialog_keeps_the_settings(gui_window):
         assert dialog.result.low_battery_threshold == 35
         assert dialog.result.notify_low_battery is False
         assert dialog.result.low_battery_repeat is False
+        assert dialog.result.show_main_window_button is False
+        assert dialog.result.show_settings_button is False
         # The settings the dialog does not show are carried over.
         assert dialog.result.custom_names == config.custom_names
     finally:

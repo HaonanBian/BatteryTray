@@ -1,13 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller build script for BatteryTray."""
 
+import sys
+import tkinter
+
+sys.path.insert(0, SPECPATH)
+from build_trial import HOST, UI_FILES, compile_host, assemble_page, license_data
+
+# Ensure the legacy dialogs and fallback UI will be collected by PyInstaller.
+tkinter.Tcl().eval("info library")
+compile_host()
+assemble_page()
 block_cipher = None
 
 a = Analysis(
     ["run.py"],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[(str(HOST / name), "trial") for name in UI_FILES] + license_data(),
     hiddenimports=[
         "batterytray.app",
         "batterytray.art",

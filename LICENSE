@@ -1,21 +1,48 @@
-MIT License
+BatteryTray 非商业使用许可
+BatteryTray Non-Commercial License
 
 Copyright (c) 2026 HaonanBian
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+适用范围
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+本许可适用于自 v3.0.0-beta.1 起随本许可发布、且由 HaonanBian 享有著作权的
+BatteryTray 新增和修改内容，包括程序、界面、文档和相关资源。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+使用条件
+
+1. 允许为非商业目的免费使用、学习、复制、修改和分发上述内容。
+2. 未经著作权人事先书面授权，禁止直接或间接商用，包括出售、收费分发、
+   付费代装、捆绑销售、集成到商业产品或服务，以及用于企业营利性业务。
+   此限制同样适用于包含上述内容的修改版和衍生作品。
+3. 分发时须保留版权声明、本许可及其他适用的许可声明，注明项目来源。
+   修改版须标明所做的修改，不得冒充官方版本。
+4. 已按 MIT 许可提供的内容仍可依原许可使用，原文见 LICENSE-MIT-legacy.txt。
+   第三方组件适用各自的许可。本许可不限制这些许可或适用法律已授予的权利。
+5. 在适用法律允许的范围内，软件按现状提供，不作任何明示或默示担保。
+   著作权人不对使用或无法使用本软件造成的损失承担责任。
+
+项目地址 https://github.com/HaonanBian/BatteryTray
+
+English
+
+This license covers additions and changes to BatteryTray owned by HaonanBian
+and distributed under these terms starting with v3.0.0-beta.1, including
+software, interface assets and documentation.
+
+1. You may use, study, copy, modify and distribute this material free of
+   charge for non-commercial purposes.
+2. Direct or indirect commercial use requires prior written permission from
+   the copyright holder. This includes sales, paid distribution or installation,
+   commercial bundles, integration into commercial products or services and
+   use in for-profit business operations. This restriction also applies to
+   modifications and derivatives that contain the covered material.
+3. Retain the copyright notice, this license and all applicable notices in
+   distributions. Credit the project, identify changes and do not present
+   modified versions as official releases.
+4. Material already offered under the MIT License remains available under
+   those terms. See LICENSE-MIT-legacy.txt. Third-party components retain
+   their own licenses. Nothing here restricts rights granted by those
+   licenses or applicable law.
+5. To the extent permitted by law, the software is provided as is, without
+   express or implied warranties. The copyright holder is not liable for
+   losses arising from use of or inability to use this software.

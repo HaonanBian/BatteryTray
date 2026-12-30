@@ -13,6 +13,7 @@ bar on the right.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import math
 import tkinter as tk
 from tkinter import font as tkfont
@@ -185,6 +186,7 @@ class SettingsDialog(tk.Toplevel):
         self.result: Config | None = None
         # The settings the dialog does not show are carried over; they are
         # filled in from the config that was passed in.
+        self._original = config
         self._autostart = config.autostart
         self._devices = list(config.devices)
         self._custom_names = dict(config.custom_names)
@@ -452,12 +454,20 @@ class SettingsDialog(tk.Toplevel):
 
     def _tray_block(self, config: Config) -> tk.Frame:
         """What the tray icon shows."""
-        block, card = self._new_block("托盘图标", "托盘里显示什么")
+        block, card = self._new_block("托盘图标", "图标和单击时弹出的设备列表")
         self.every_var = tk.BooleanVar(value=config.show_every_device)
         self._check(self._row(card, first=True), "显示所有设备的电量",
                     self.every_var)
         self.runtime_var = tk.BooleanVar(value=config.show_mouse_runtime)
         self._check(self._row(card), "显示剩余续航和预计充满时间", self.runtime_var)
+        self.main_window_button_var = tk.BooleanVar(
+            value=config.show_main_window_button)
+        self._check(self._row(card), "显示「主窗口」入口",
+                    self.main_window_button_var)
+        self.settings_button_var = tk.BooleanVar(
+            value=config.show_settings_button)
+        self._check(self._row(card), "显示「设置」入口",
+                    self.settings_button_var)
         self.disconnected_var = tk.BooleanVar(value=config.hide_disconnected)
         self._check(
             self._row(card), "隐藏未连接和没有电量的设备",
@@ -684,10 +694,13 @@ class SettingsDialog(tk.Toplevel):
         chosen = self.tray_theme_var.get()
         if chosen not in {value for value, _label in TRAY_THEME_LABELS}:
             chosen = "system"
-        new_config = Config(
+        new_config = replace(
+            self._original,
             poll_interval=self._clamped_interval(),
             show_every_device=self.every_var.get(),
             show_mouse_runtime=self.runtime_var.get(),
+            show_main_window_button=self.main_window_button_var.get(),
+            show_settings_button=self.settings_button_var.get(),
             tray_theme=chosen,
             hide_disconnected=self.disconnected_var.get(),
             low_battery_threshold=self._clamped_threshold(),

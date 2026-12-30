@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>BatteryTray</title>
+<style>{{ui.css}}</style>
+</head>
+<body>
+<div id="batterytray">
+  <div class="bt-surface">
+    <div class="workspace" hidden></div>
+    <div class="preferences" hidden></div>
+  </div>
+</div>
+<script>
+'use strict';
+const bridge = window.chrome.webview;
+const send = (op, detail = {}) => bridge.postMessage({ op, ...detail });
+window.addEventListener('error', e => {
+  // A host resize can defer an observer batch until the next frame.
+  if (!e.error && e.message?.startsWith('ResizeObserver loop')) return;
+  send('fatal', {message: e.message + ' @' + e.lineno});
+});
+</script>
+<script>
+(() => {
+const root = document.getElementById('batterytray');
+const appIcon = '{{icon}}';
+{{settings.js}}
+{{motion.js}}
+
+{{desktop.js}}
+})();
+</script>
+</body>
+</html>

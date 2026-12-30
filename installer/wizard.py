@@ -91,7 +91,7 @@ class InstallerWindow(tk.Tk):
                  font=(self.family, 13, "bold")).pack(
                      anchor="w", padx=pad, pady=(14, 0))
         subtitle = ("卸载程序" if self.uninstall
-                    else "鼠标、键盘与耳机电量 · 版本 " + APP_VERSION)
+                    else "测试版 · " + APP_VERSION)
         tk.Label(header, text=subtitle, bg=BG_CARD, fg=FG_MUTED,
                  font=(self.family, 8)).pack(anchor="w", padx=pad,
                                             pady=(2, 14))

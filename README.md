@@ -1,66 +1,42 @@
 # BatteryTray
 
-[English guide](README.en.md) · [下载最新版](https://github.com/HaonanBian/BatteryTray/releases/latest) · [支持的设备](#支持的设备) · [功能说明](FEATURES.md) · [反馈问题](https://github.com/HaonanBian/BatteryTray/issues)
+[English](README.en.md) · [下载测试版](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.0-beta.1) · [下载稳定版 2.3.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.1) · [支持的设备](#支持的设备) · [报告问题](https://github.com/HaonanBian/BatteryTray/issues)
 
-在 **Windows 系统托盘**里，点一下就能查看无线鼠标、键盘、蓝牙耳机和游戏手柄的电量。可以给每台设备留一个图标，也可以只显示电量最低的那台。低电量提醒默认在 20% 触发。
+在 Windows 任务栏点一下，就能看到无线鼠标、键盘、蓝牙耳机和手柄的电量。BatteryTray 会根据每台设备的使用记录估算还能用多久、充电还需多久，默认在电量降至 20% 时提醒你。
 
-Check the battery levels of wireless mice, keyboards, Bluetooth headsets and game controllers from the Windows system tray.
+![托盘弹窗展示四台设备的电量、连接方式和预计充满或剩余时间，使用示例数据](assets/beta-panel.png)
 
-![托盘弹窗里同时显示雷蛇鼠标、键盘和蓝牙耳机的电量](assets/preview-tray.png)
+## 下载与更新
 
-## 📥 下载
+**[3.0.0-beta.1 测试版](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.0-beta.1)** 面向 Windows x64。已在使用 2.x 的用户可以右键托盘图标，选择「检查更新」，确认后再安装。希望继续使用稳定版，可跳过这次更新。
 
-**[v2.3.1 已发布](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.1)**。已安装旧版的用户可以右键点击托盘图标，选择「检查更新」。
+| 使用方式 | 下载 | 适用场景 |
+| --- | --- | --- |
+| 安装版 | [BatteryTray-Setup-3.0.0-beta.1.exe](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.0-beta.1/BatteryTray-Setup-3.0.0-beta.1.exe) | 首次安装，带开始菜单快捷方式和卸载程序 |
+| 单文件版 | [BatteryTray-3.0.0-beta.1.exe](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.0-beta.1/BatteryTray-3.0.0-beta.1.exe) | 双击运行，也是旧版在线更新使用的文件 |
+| 便携版 | [BatteryTray-3.0.0-beta.1-portable.zip](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.0-beta.1/BatteryTray-3.0.0-beta.1-portable.zip) | 解压后运行 BatteryTray.exe，附说明和诊断脚本 |
 
-本版修复了部分 VXE、VGN 和 ATK 鼠标读不到电量、蓝牙耳机被误识别为键盘的问题，新增 AK980 MAX 键盘的 USB 试验性支持。[诊断报告](#诊断)现在会区分协议未适配、请求超时和读取失败。
+新版沿用原有的设备昵称、提醒设置和续航记录。新界面使用 Microsoft Edge WebView2 运行时，无法启动时会切回经典界面。需要回退时，先退出托盘程序，再用 [2.3.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.1) 的对应安装包或单文件程序替换。
 
-| 版本 | 文件 | 说明 |
-|------|------|------|
-| **安装版（推荐）** | [`BatteryTray-Setup-2.3.1.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.1/BatteryTray-Setup-2.3.1.exe) | 带安装向导，装完自带开始菜单快捷方式和卸载程序 |
-| **便携版** | [`BatteryTray-2.3.1-portable.zip`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.1/BatteryTray-2.3.1-portable.zip) | 解压即用，免安装 |
+**未经著作权人事先书面授权，禁止商用。** 新版的新增及修改内容可供非商业使用、学习、修改和分享。详见[非商业使用许可](LICENSE)。此前按 [MIT 许可](LICENSE-MIT-legacy.txt)提供的内容及第三方组件仍适用各自的条款。
 
-> 免安装用户也可以直接下载 [`BatteryTray-2.3.1.exe`](https://github.com/HaonanBian/BatteryTray/releases/download/v2.3.1/BatteryTray-2.3.1.exe)（单文件版，双击即运行）。
->
-> 旧版本见 [Releases](https://github.com/HaonanBian/BatteryTray/releases)。
+## 新版界面
 
-### 还能用多久？多久能充满？
+- **托盘弹窗**在首行右侧提供主窗口和设置快捷入口。可在「设置 → 托盘」中分别关闭，也可只保留电量最低设备的托盘图标。
+- **我的设备**标出最低电量。点击设备名称展开连接方式等详情，点击铅笔图标改名。支持的鼠标还可以通过齿轮调整 DPI、回报率和按键。
+- **外观设置**提供六套配色、浅色和深色模式，也可跟随系统或自定义颜色。设备图标可选数字电池、经典环形或纤细圆环。
 
-点击托盘图标，在每台设备的连接方式旁查看预计剩余时间。首次使用时会显示「正在收集电量数据…」。程序需要先观察到电量下降，才能按这台设备的耗电速度估算小时数。
+![我的设备主窗口，使用示例数据](assets/beta-home.png)
 
-设备报告正在充电时，同一位置会先显示「正在收集充电数据…」，有足够记录后显示「约 45 分钟充满」或「约 1 小时 15 分钟充满」。充电读数到 100% 时显示「已充满」。通过 USB 线充电时，设备也需要同时报告充电状态和电量。充电和耗电速度分开记录，接近满电时充电可能变慢，预计时间也会随之调整。
+![外观设置中的主题颜色、图标样式和任务栏预览](assets/beta-settings.png)
 
-有些手柄和耳机只按档位报告电量，可能要等较长时间才能看到第一次估算，结果也会比较粗略。下图是 v2.2.0 的托盘弹窗，使用模拟读数。
+## 电量和时间估算
 
-![托盘弹窗分别显示鼠标约剩 24 小时、耳机约剩 16 小时、手柄约剩 6 小时、键盘约剩 80 小时](assets/preview-device-runtime.png)
+设备开始放电后，程序会收集电量变化，逐步给出剩余时间。设备同时上报充电状态和电量时，弹窗会改为显示预计充满时间。接近满电时充电速度可能降低，估算也会随之调整。
 
-## ✨ 功能一览
+部分耳机和手柄只按档位上报电量，首次估算需要更长时间，结果也会比较粗略。程序只在本机保存充放电记录。更多细节见[功能说明](FEATURES.md)和[支持的设备](#支持的设备)。
 
-- 直接通过 USB HID 读取 **雷蛇毒蝰 V3 Pro** 和 **ROG 月刃无线 AimPoint（Keris Wireless AimPoint）** 的电量，**不需要装雷蛇 Synapse / 奥创中心**，不需要内核驱动，不需要管理员权限
-- **鼠标设置**支持部分雷蛇鼠标和 ROG 月刃无线 AimPoint，可调整 DPI、回报率、DPI 挡位和按键映射。可用选项取决于型号和连接方式。
-- **多品牌电量** —— 罗技 HID++（鼠标 + 键盘）、ATK/VXE/VGN、Endgame Gear、VAXEE/ZYGEN、Nordic nRF 2.4G 设备，以及 AULA、MCHOSE、Keychron、Pulsar、Lamzu、Ninjutso、Bloody、HyperX、SteelSeries、Lofree、NZXT、ASUS ROG 键盘等 20+ 个品牌
-- 通过 Windows 蓝牙协议栈读取**蓝牙耳机**电量
-- **每台在线设备一个托盘图标**：鼠标 / 键盘 / 耳机轮廓，外面一圈环形电量表；**圆环颜色和电量颜色一致**（绿色充足、橙色中等、红色低电、蓝色充电）
-- **左键点击托盘图标**弹出竖排列表：每行是**托盘同款环形图标 + 设备名 + 精确百分比**，点别处自动收起
-- **剩余续航与预计充满时间**共用托盘弹窗中的一处位置。无线鼠标、键盘、耳机和手柄在放电时显示剩余续航，报告充电时切换到预计充满时间。断开连接或没有有效电量时隐藏估算。
-- **右键菜单**提供查看电量、打开主窗口、立即刷新、设置、检查更新、开机自启、打开启动文件夹和退出。
-- **主窗口**为紧凑电量行：**电池图标里直接显示百分比**，后面是设备名，支持**自定义设备名称**
-- **单实例运行**（命名互斥量），重复点击托盘不会堆叠
-- **低电量系统通知**，阈值可调（1–100%）
-- **设备类型可筛选**：鼠标 / 耳机 / 游戏手柄 / 键盘
-- **正确识别离线设备** —— 不再出现「耳机没连却显示 100%」的经典 bug
-- **免安装**：纯用户态实现，不写注册表、不装服务、不需要管理员权限
-
-## 🖥️ 界面
-
-| 托盘浮层 | 主窗口 |
-|---------|--------|
-| 左键一点，竖排显示每台设备的环形图标、名称和百分比，点击别处自动收起 | 紧凑电量行，百分比直接写在电池图标里，可改名、可设置 |
-
-![托盘环形图标](assets/preview-tray-icons.png)
-
-![主窗口](assets/preview-main.png)
-
-## 🚀 快速开始
+## 快速开始
 
 1. 运行安装向导，或将便携版解压到固定目录，双击其中的 `BatteryTray.exe`。单文件版可直接双击运行。
 2. 在任务栏右下角找到设备图标，左键查看电量。如果图标被折叠，先点通知区域的向上箭头。
@@ -76,10 +52,13 @@ Check the battery levels of wireless mice, keyboards, Bluetooth headsets and gam
 
 ## 从源码运行
 
+使用 Windows x64、Python 3.13 和 .NET Framework 4.8。首次构建会下载并校验指定版本的 WebView2 SDK，后续可复用本地缓存。
+
 ```bash
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\python run.py
+.venv\Scripts\python build_trial.py --host-only
+.venv\Scripts\python run.py --show
 ```
 
 ## 打包
@@ -88,7 +67,7 @@ python -m venv .venv
 .venv\Scripts\python -m PyInstaller --noconfirm --clean BatteryTray.spec
 ```
 
-产物在 `dist\BatteryTray.exe`，约 15 MB。
+单文件产物在 `dist\BatteryTray.exe`。运行 `python build_installer.py` 可生成全部三个包。
 
 ## 工作原理
 
@@ -260,7 +239,7 @@ VXE V75 Pro 键盘例外：它使用 `320F:5088` 的 `0xFF1C` 厂商集合，请
 
 ## 设置窗口
 
-在**主窗口**右下角点「设置」，或**右键托盘图标**选「设置」，可以改：
+点击主窗口右上角的齿轮或右键托盘图标，选择「设置」。
 
 | 选项 | 说明 |
 |------|------|
@@ -268,8 +247,10 @@ VXE V75 Pro 键盘例外：它使用 `320F:5088` 的 `0xFF1C` 厂商集合，请
 | 低电量提醒阈值（%） | 电量低于或等于该值时弹通知，范围 1–100 |
 | 启用低电量通知 | 关闭后不再弹系统通知 |
 | 轮询间隔（秒） | 范围 15–3600 |
-| 托盘图标显示所有设备的电量 | 关闭则只画电量最低的那台 |
-| 显示剩余续航和预计充满时间 | 默认开启。在「托盘图标」下取消勾选并保存，会隐藏两种估算和采集提示，暂停学习并保留已有记录。v2.2.0 中此项名为「显示设备剩余续航」。 |
+| 显示所有设备 | 关闭则只画电量最低的那台 |
+| 显示续航与预计充满时间 | 默认开启。在「托盘」下取消勾选并保存，会隐藏两种估算和采集提示，暂停学习并保留已有记录。v2.2.0 中此项名为「显示设备剩余续航」。 |
+| 显示「主窗口」入口 | 控制单击托盘弹窗首行右侧的主窗口入口 |
+| 显示「设置」入口 | 控制单击托盘弹窗首行右侧的设置入口 |
 
 保存后立即生效并写入配置文件。
 
@@ -277,7 +258,7 @@ VXE V75 Pro 键盘例外：它使用 `320F:5088` 的 `0xFF1C` 厂商集合，请
 
 换了台电脑之后什么都读不到的时候，用**诊断**按钮把情况报告出来。
 
-在**主窗口**右下角或**设置窗口**左下角点「诊断」，会打开一个窗口，里面写着：
+在设置窗口左下角点「诊断」，查看设备和驱动的读取情况。
 
 - 每个驱动分别读到了什么设备
 - HID 子系统能不能访问，接口有多少
@@ -335,6 +316,8 @@ issue（内容已经填好了，粘贴给我就行）。
 | `include_other_peripherals` | false | 旧开关，与 `enabled_kinds` 保持同步 |
 | `show_every_device` | true | 每台在线设备显示一个托盘图标，关闭后只显示电量最低的设备 |
 | `show_mouse_runtime` | true | 在托盘弹窗里显示剩余续航或预计充满时间，字段名为兼容旧配置保留 |
+| `show_main_window_button` | true | 是否显示托盘弹窗首行右侧的「主窗口」入口 |
+| `show_settings_button` | true | 是否显示托盘弹窗首行右侧的「设置」入口 |
 | `low_battery_threshold` | 20 | 低电量提醒阈值（%） |
 | `notify_low_battery` | true | 是否弹出系统通知 |
 | `devices` | `[]` | 设备名白名单，空表示自动检测 |
@@ -365,7 +348,8 @@ issue（内容已经填好了，粘贴给我就行）。
 batterytray/
 ├── app.py            # 托盘主程序、菜单、轮询循环
 ├── icon.py           # 托盘环形电量图标（设备轮廓 + 外圈进度）
-├── window.py         # 主窗口（标题、列表、滚动）
+├── trial/            # 3.0 桌面界面、WebView2 宿主、主题与设置
+├── window.py         # 经典界面与通用更新窗口
 ├── card.py           # 紧凑电量行（电池内百分比、名称、状态）
 ├── art.py            # 玻璃电池与线框图标的 Pillow 绘制
 ├── quickpanel.py     # 托盘竖向电量列表（含全局鼠标钩子自动收起）
@@ -394,10 +378,10 @@ batterytray/
 ## 测试
 
 ```bash
-.venv\Scripts\python -m pytest verify_all.py -q
+.venv\Scripts\python -m pytest verify_all.py tools/verify_beta.py -q
 ```
 
-180+ 个用例，覆盖协议编解码、CRC、图标渲染、配置读写、设备筛选与去重、Class of Device 分类、离线设备的电量屏蔽、离线设备的显示位置、设置窗口、重命名、单实例、开机自启和轮询循环。其中几个用例会直接读取你机器上真实连接的设备。
+测试覆盖协议编解码、CRC、图标渲染、配置读写、设备筛选与去重、Class of Device 分类、离线设备的电量屏蔽、离线设备的显示位置、设置窗口、重命名、单实例、开机自启和轮询循环。其中几个用例会直接读取你机器上真实连接的设备。
 
 ## 已知限制
 
@@ -435,4 +419,6 @@ batterytray/
 - [kyokenn/hid-asus-mouse](https://github.com/kyokenn/hid-asus-mouse) —— Linux 下的华硕鼠标按键驱动，用于交叉验证按键码
 - [uncoil 协议笔记](https://uncoil.justinthevoid.com/docs/protocol/) —— 最完整的 Razer 命令目录，含按键映射与 DPI 挡位；按键的 `fnIdEnum` 和「恢复默认 = 函数 id 1 + 按键 id」这个写法都出自这里
 - [emilkowalski/skills](https://github.com/emilkowalski/skills) —— 界面与动效的设计规范，`apple-design` 一节讲了苹果界面的材质分层
+- [Apple Human Interface Guidelines · Materials](https://developer.apple.com/design/human-interface-guidelines/materials) —— Liquid Glass 的层级、清晰度和适度使用原则
+- [Na2H2P2O7/liquid-glass-skill](https://github.com/Na2H2P2O7/liquid-glass-skill) 与 [stormaref/LiquidGlassSkill](https://github.com/stormaref/LiquidGlassSkill) —— Liquid Glass 的 WebGL、CSS 和按压反馈参考。本项目按 Tkinter 能力采用分层高光和按压形变，没有引入 WebGL 运行时
 - [nya-owo/cloudy](https://github.com/nya-owo/cloudy) —— 液态玻璃着色器的参考实现；本项目最终没有采用，电池图标改用了简洁的平面样式
