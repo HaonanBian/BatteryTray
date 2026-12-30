@@ -41,7 +41,7 @@ function toggle(key,enabled,name,disabled=false){
 function menu(key,value,choices,name,disabled=false){
  return '<select class="cursor-interaction" data-key="'+key+'" aria-label="'+name+'"'+(disabled?' disabled':'')+'>'+choices.map((t,i)=>'<option value="'+i+'"'+(i===value?' selected':'')+'>'+t+'</option>').join('')+'</select>';
 }
-const channel=()=>snapshot.beta?'测试版':'试用版';
+const channel=()=>snapshot.version?escapeText(snapshot.version):'试用版';
 const brand=(n=25)=>'<div class="brand"><img alt="" draggable="false" width="'+n+'" height="'+n+'" src="'+appIcon+'">BatteryTray <small>'+channel()+'</small></div>';
 const row=(title,control,desc='',glyph='')=>'<label class="row"><span class="lead">'+(glyph?svg(glyph,17):'')+'<span>'+title+(desc?'<span class="sub">'+desc+'</span>':'')+'</span></span>'+control+'</label>';
 const block=body=>'<div class="block">'+body+'</div>';

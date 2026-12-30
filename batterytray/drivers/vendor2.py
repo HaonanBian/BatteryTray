@@ -306,6 +306,50 @@ def _read_aula(handle) -> tuple[int, bool] | None:
     return None
 
 
+# MCHOSE 41E4:2001. Protocol and model IDs from BochengYao/MCHOSE-Keyboard-Battery,
+# src/KeyboardAdapters.h and src/ModelTable.h. This is a 20-byte keyboard
+# report, distinct from both the MCHOSE mouse control and AULA query sequences.
+_MCHOSE_KEYBOARDS = {
+    0x030000000077: "K99", 0x0300000000D6: "X75", 0x030000000115: "G75 Pro",
+    0x030000000132: "G98", 0x030000000135: "K87", 0x030000000174: "GX87",
+    0x0300000001C6: "X75 V2", 0x0300000001C7: "KX75", 0x0300000001DF: "K99 V2",
+    0x0300000001ED: "GX87 V2", 0x03000000021C: "G87", 0x030000000335: "G75 V2",
+    0x0A0000000001: "Z75", 0x0A0000000003: "G98 Pro", 0x0A0000000009: "Z75S",
+    0x0A0000000018: "G98 V2", 0x0A000000002B: "UT98", 0x0A0000000034: "G87 V2",
+}
+
+
+def _mchose_keyboard_query(handle, command: int) -> bytes:
+    request = _aula_frame(bytes((command, 1)))
+
+    def valid(data: bytes) -> bool:
+        if (len(data) != 20 or data[:4] != request[:4]
+                or sum(data[:-1]) & 0xFF != data[-1]):
+            return False
+        if command == 0x05:
+            return 6 <= data[4] <= 14
+        return data[4] == 2 and 1 <= data[5] <= 100
+
+    _drain(handle, 20)
+    _write(handle, request)
+    reply = _read_until(handle, 20, valid, timeout_ms=1200)
+    if reply is None:
+        raise VendorError(f"迈从键盘 {command:02X} 回复格式、校验或数值无效")
+    return reply
+
+
+def _read_mchose_keyboard(handle) -> tuple[int, bool, str]:
+    """Identify the paired keyboard before requesting its battery level."""
+    if not hidsupport.supports_io_report(handle, 0x13, 20):
+        raise VendorError("报告 13 的输入输出不符合 20 字节协议，未发送查询")
+    identity = _mchose_keyboard_query(handle, 0x05)
+    model = _MCHOSE_KEYBOARDS.get(int.from_bytes(identity[5:11], "big"))
+    if not model:
+        raise VendorError("未识别迈从键盘型号，未发送电量查询")
+    level = _mchose_keyboard_query(handle, 0x4A)
+    return level[5], bool(level[6] & 0x10), f"MCHOSE {model} 键盘"
+
+
 # AJAZZ AK980 MAX. Only the USB command interface (MI_02, FF68/0061)
 # carries this read-only query. Never send it to FF67 (large transfers).
 AK980_REQUEST = bytes.fromhex("00 AA 10 30 00 00 00 01 00") + bytes(56)
@@ -1305,7 +1349,14 @@ class Protocol:
     read_length: int = 64
 
 
+MCHOSE_KEYBOARD = Protocol(
+    name="MCHOSE 2.4G 键盘", vendor_ids=(0x41E4,), product_ids=(0x2001,),
+    usage_page=0xFF02, usage=2, length=20, read_length=20, priority=10,
+)
+
+
 PROTOCOLS: tuple[Protocol, ...] = (
+    MCHOSE_KEYBOARD,
     Protocol(name="AJAZZ AK980 MAX", vendor_ids=(0x0C45,), product_ids=(0x8043,),
              usage_page=0xFF68, usage=0x0061, length=65, read_length=64,
              connection="USB", priority=10),
@@ -1385,8 +1436,10 @@ def _read_steelseries(handle, product_id: int) -> tuple[int, bool] | None:
 
 
 def _read_protocol(protocol: Protocol, handle,
-                    product_id: int) -> tuple[int, bool] | None:
-    """Reads the level over one protocol."""
+                    product_id: int) -> tuple[int, bool] | tuple[int, bool, str] | None:
+    """Read level, charging and optionally the model identified by the receiver."""
+    if protocol is MCHOSE_KEYBOARD:
+        return _read_mchose_keyboard(handle)
     if protocol.name == "AJAZZ AK980 MAX":
         return _read_ak980(handle)
     if protocol.name == "AULA 2.4G":
@@ -1494,6 +1547,9 @@ def _candidate_interfaces() -> list[tuple[dict, Protocol]]:
                 continue
             if protocol.name == "AJAZZ AK980 MAX" and not _ak980_command_interface(dev):
                 continue
+            if protocol is MCHOSE_KEYBOARD and not hidsupport.matches_ff02_collection(
+                    dev, "MCHOSE 2.4G Wireless", 1):
+                continue
             path = _path_text(dev.get("path", "")).lower()
             key = (vendor_id, product_id, hash(path))
             if key in seen:
@@ -1531,13 +1587,13 @@ def read_devices() -> list[VendorDevice]:
         if parsed is None:
             hidsupport.record_probe(dev, protocol.name, "未取得有效的电量回复")
             continue
-        percent, charging = parsed
+        percent, charging = parsed[:2]
         if percent <= 0:
             hidsupport.record_probe(dev, protocol.name, "回复电量为 0，设备可能休眠")
             continue
         hidsupport.record_probe(dev, protocol.name)
 
-        name = _device_name(dev, protocol)
+        name = parsed[2] if len(parsed) == 3 else _device_name(dev, protocol)
 
         # The Omni receiver answers for every keyboard that is plugged into
         # it, so its pair list is asked for the name of the device. Without a

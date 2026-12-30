@@ -90,8 +90,7 @@ class InstallerWindow(tk.Tk):
         tk.Label(header, text=APP_NAME, bg=BG_CARD, fg=ACCENT,
                  font=(self.family, 13, "bold")).pack(
                      anchor="w", padx=pad, pady=(14, 0))
-        subtitle = ("卸载程序" if self.uninstall
-                    else "测试版 · " + APP_VERSION)
+        subtitle = "卸载程序" if self.uninstall else "版本 " + APP_VERSION
         tk.Label(header, text=subtitle, bg=BG_CARD, fg=FG_MUTED,
                  font=(self.family, 8)).pack(anchor="w", padx=pad,
                                             pady=(2, 14))

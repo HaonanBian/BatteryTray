@@ -19,6 +19,7 @@ from PIL import ImageTk
 from .dpi import scale_pixels
 from .dwm import apply_rounded_corners, frame_handle
 from .icon import build_device_icon
+from .runtime import runtime_text
 from .widgets import BG, BG_CARD_HOVER, BG_DIVIDER, FG, FG_MUTED, GlassButton
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -108,29 +109,6 @@ def pick_number_family(root: tk.Misc) -> str:
         if name in available:
             return name
     return "TkDefaultFont"
-
-
-def _runtime_text(device) -> str:
-    if device.can_track_charge:
-        if device.percent == 100:
-            return ""
-        if device.hours_to_full is None:
-            return "正在收集充电数据…"
-        hours, minutes = divmod(max(1, round(device.hours_to_full * 60)), 60)
-        if not hours:
-            return f"约 {minutes} 分钟充满"
-        if not minutes:
-            return f"约 {hours} 小时充满"
-        return f"约 {hours} 小时 {minutes} 分钟充满"
-    if not device.can_estimate_runtime:
-        return ""
-    hours = device.remaining_hours
-    if hours is None:
-        return "正在收集电量数据…"
-    if hours < 1:
-        return "剩余不足 1 小时"
-    value = f"{hours:.1f}".removesuffix(".0") if hours < 10 else f"{hours:.0f}"
-    return f"约剩 {value} 小时"
 
 
 class DeviceRow(tk.Frame):
@@ -263,7 +241,7 @@ class DeviceRow(tk.Frame):
         if full:
             self._set_runtime("已充满", CHARGING)
         else:
-            self._set_runtime(_runtime_text(device) if show_runtime else "")
+            self._set_runtime(runtime_text(device) if show_runtime else "")
 
     def _set_runtime(self, text: str, color: str = MUTED) -> None:
         """Keep the last character in the same column as other rows and updates."""

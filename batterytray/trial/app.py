@@ -10,10 +10,8 @@ import subprocess
 import sys
 import threading
 import time
-import tkinter as tk
 from dataclasses import replace
 from pathlib import Path
-from tkinter import messagebox
 
 import pystray
 
@@ -22,8 +20,7 @@ from ..app import Device, TrayApp
 from ..config import config_dir
 from ..dpi import set_dpi_aware
 from ..icon import effective_tray_theme
-from ..quickpanel import _runtime_text
-from ..window import pick_font_family, show_update_dialog
+from ..runtime import runtime_text
 from .icons import tray_image
 from .settings import DesktopConfig
 
@@ -32,13 +29,13 @@ def device_row(d: Device):
     # Do not expose the hardware address, driver objects or device handles.
     return dict(id=TrayApp._icon_name(d), name=d.name, original=d.original_name,
                 kind=d.kind, pct=d.percent, charging=d.charging, connected=d.connected,
-                connection=d.subtitle, runtime=_runtime_text(d), details=d.detail_rows)
+                connection=d.subtitle, runtime=runtime_text(d), details=d.detail_rows)
 
 
 class DesktopApp(TrayApp):
     config: DesktopConfig
     isolated = False
-    title = f"BatteryTray {__version__} 测试版"
+    title = f"BatteryTray {__version__}"
     fallback = False
     last_poll = ""
     polling_failed = False
@@ -120,6 +117,8 @@ class DesktopApp(TrayApp):
         except Exception as exc:
             logging.exception("Desktop startup failed")
             if self.isolated:
+                from tkinter import messagebox
+
                 messagebox.showerror(self.title, f"无法启动试用版。\n{exc}")
             else:
                 self.fallback = True
@@ -168,63 +167,101 @@ class TrialApp(DesktopApp):
         )
 
 
-class DesktopWindow(tk.Tk):
-    """Keep Tk for the existing hardware dialogs, with no second visible root."""
+class DesktopWindow:
+    """Dispatch tray and WebView events on the main thread, even before Tk starts."""
 
     def __init__(self, app: DesktopApp):
         self.dpi = set_dpi_aware()
-        super().__init__()
-        self.withdraw()
-        self.title(app.title)
-        self.protocol("WM_DELETE_WINDOW", app._quit)
-        self.family = pick_font_family(self)
+        self._root = None
         self.app = app
         self.pending = queue.SimpleQueue()
         self.toast = None
         self.dialog = None
         self.update_available = False
         self._closing = False
+        self.host = None
+        self._open_id = 0
+
+    def _tk_root(self):
+        if self._root is None:
+            import tkinter as tk
+            from ..window import pick_font_family
+
+            root = tk.Tk()
+            root.withdraw()
+            root.title(self.app.title)
+            root.protocol("WM_DELETE_WINDOW", self.app._quit)
+            root.dpi = self.dpi
+            root.family = pick_font_family(root)
+            root.app = self.app
+            root.set_update_available = self.set_update_available
+            self._root = root
+        return self._root
+
+    def mainloop(self):
+        # pystray owns its own Windows message loop. Until a native dialog
+        # needs Tk we can sleep between callbacks, with no periodic timer.
+        while self._root is None and not self._closing:
+            self._run_next()
+        if not self._closing:
+            self._root.after(0, self._drain)
+            self._root.mainloop()
+
+    def after(self, delay, callback):
+        # TrayApp schedules shutdown here after an interactive update.
+        return self._tk_root().after(delay, callback)
+
+    def destroy(self):
+        self._closing = True
+        if self._root is not None:
+            self._root.destroy()
+            self._root = None
+
+    def _start_host(self):
+        """Only a request for a WebView window needs the desktop process."""
         base = (Path(sys._MEIPASS) / "trial" if getattr(sys, "frozen", False)
                 else Path(__file__).resolve().parents[2] / "build/trial/host")
         profile = Path(os.environ.get("LOCALAPPDATA") or config_dir().parent) / config_dir().name
-        try:
-            self.host = subprocess.Popen(
-                [str(base / "BatteryTray.UI.exe"), str(profile / "WebView2"), app.title],
-                cwd=base, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                text=True, encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW,
-            )
-        except OSError:
-            self.destroy()
-            raise
-        threading.Thread(target=self._listen, daemon=True).start()
-        self.after(30, self._drain)
+        self.host = subprocess.Popen(
+            [str(base / "BatteryTray.UI.exe"), str(profile / "WebView2"), self.app.title],
+            cwd=base, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            text=True, encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        threading.Thread(target=self._listen, args=(self.host,), daemon=True).start()
 
     def post(self, func, *args):
         self.pending.put((func, args))
 
-    def _drain(self):
-        self.after(50, self._drain)
-        while not self.pending.empty() and not self._closing:
-            func, args = self.pending.get()
-            try:
-                func(*args)
-            except Exception:
-                logging.exception("Desktop UI callback failed")
-
-    def _listen(self):
+    def _run_next(self):
+        func, args = self.pending.get()
         try:
-            for line in self.host.stdout:
-                if len(line) <= 16384:
-                    self.post(self._dispatch, json.loads(line))
+            func(*args)
+        except Exception:
+            logging.exception("Desktop UI callback failed")
+
+    def _drain(self):
+        if self._root is not None:
+            self._root.after(50, self._drain)
+        while not self.pending.empty() and not self._closing:
+            self._run_next()
+
+    def _listen(self, host):
+        try:
+            with host.stdout:
+                for line in host.stdout:
+                    if len(line) <= 16384:
+                        self.post(self._dispatch, host, json.loads(line))
         except (ValueError, OSError):
             logging.exception("Reading the interface process failed")
         finally:
-            self.post(self._disconnected)
+            self.post(self._disconnected, host)
 
-    def _disconnected(self):
-        if not self._closing and not self.app._stop.is_set():
+    def _disconnected(self, host):
+        if host is self.host and not self._closing and not self.app._stop.is_set():
             self._closing = True
             if self.app.isolated:
+                from tkinter import messagebox
+
                 messagebox.showerror(self.app.title,
                                      "界面进程已退出。请检查 Microsoft Edge WebView2 运行时后重试。")
             else:
@@ -233,31 +270,51 @@ class DesktopWindow(tk.Tk):
             self.destroy()
 
     def send(self, cmd, **values):
-        if self._closing:
+        if self._closing or self.host is None:
             return
         try:
             self.host.stdin.write(json.dumps(dict(cmd=cmd, **values),
                                                ensure_ascii=True) + "\n")
             self.host.stdin.flush()
         except (OSError, ValueError):
-            self.post(self._disconnected)
+            self.post(self._disconnected, self.host)
 
     def stop_host(self):
         self._closing = True
+        if self.host is not None:
+            host, self.host = self.host, None
+            self._stop_process(host)
+
+    @staticmethod
+    def _stop_process(host):
         try:
-            self.host.stdin.close()
+            host.stdin.close()
         except OSError:
             pass
         try:
-            self.host.wait(timeout=4)
+            host.wait(timeout=4)
         except subprocess.TimeoutExpired:
-            self.host.terminate()
-            self.host.wait(timeout=3)
+            host.terminate()
+            host.wait(timeout=3)
 
     def publish(self, cmd="snapshot"):
+        if self._closing or self.app._stop.is_set():
+            return
+        if cmd in ("home", "settings", "panel"):
+            self._open_id += 1
+            if self.host is None:
+                try:
+                    self._start_host()
+                except OSError:
+                    logging.exception("Could not start the desktop interface")
+                    self._disconnected(None)
+                    return
+        elif self.host is None:
+            return
         cfg = self.app.config
-        self.send(cmd, settings=cfg.controls(),
-                  beta=not self.app.isolated, updateAvailable=self.update_available,
+        self.send(cmd, openId=self._open_id, settings=cfg.controls(),
+                  version=None if self.app.isolated else __version__,
+                  updateAvailable=self.update_available,
                   devices=[device_row(d) for d in self.app.visible()],
                   taskDark=effective_tray_theme("system") == "dark",
                   refreshed=self.app.last_poll, failed=self.app.polling_failed)
@@ -277,13 +334,16 @@ class DesktopWindow(tk.Tk):
 
     def open_update_check(self):
         if not self.app.isolated and not self._focus_dialog():
-            self.dialog = show_update_dialog(self)
+            from ..window import show_update_dialog
+
+            self.dialog = show_update_dialog(self._tk_root())
 
     def diagnose(self):
         from ..diagnosticdialog import DiagnosticDialog
 
         if not self._focus_dialog():
-            self.dialog = DiagnosticDialog(self, self.family, self.dpi)
+            root = self._tk_root()
+            self.dialog = DiagnosticDialog(root, root.family, root.dpi)
 
     def _focus_dialog(self):
         if self.dialog is None or not self.dialog.winfo_exists():
@@ -297,13 +357,20 @@ class DesktopWindow(tk.Tk):
         from ..toast import LowBatteryToast
 
         if self.toast is None or not self.toast.winfo_exists():
-            self.toast = LowBatteryToast(self, on_open=self.show)
+            self.toast = LowBatteryToast(self._tk_root(), on_open=self.show)
         self.toast.show(device.name, device.percent)
 
-    def _dispatch(self, event):
-        if not isinstance(event, dict):
+    def _dispatch(self, host, event):
+        if host is not self.host or self._closing or not isinstance(event, dict):
             return
         op = event.get("op")
+        if op == "idle":
+            # A tray click can cross an idle notification in the pipes. Only
+            # retire the host if it has seen our most recent open request.
+            if event.get("openId") == self._open_id:
+                self.host = None
+                threading.Thread(target=self._stop_process, args=(host,)).start()
+            return
         try:
             if op == "save":
                 self.app.apply_config(self.app.config.changed(event.get("settings")))
@@ -332,11 +399,12 @@ class DesktopWindow(tk.Tk):
                     from ..mousesettingsdialog import MouseSettingsDialog
 
                     # The original name identifies the vendor even after a rename.
-                    self.dialog = MouseSettingsDialog(self, device.original_name, device.product_id,
-                                                      self.family, self.dpi)
+                    root = self._tk_root()
+                    self.dialog = MouseSettingsDialog(root, device.original_name, device.product_id,
+                                                      root.family, root.dpi)
             elif op == "fatal":
                 logging.error("WebView2: %s", event.get("message"))
-                self._disconnected()
+                self._disconnected(host)
         except (ValueError, OSError) as exc:
             logging.exception("Could not apply UI change")
             self.send("error", message=str(exc) if isinstance(exc, ValueError)

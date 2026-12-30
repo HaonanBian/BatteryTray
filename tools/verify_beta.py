@@ -1,11 +1,12 @@
 """Upgrade and desktop checks. Run with pytest alongside verify_all.py."""
 
+import io
 import json
 from unittest.mock import Mock
 
 import pytest
 
-from batterytray import update
+from batterytray import __version__, update
 from batterytray.app import Device, TrayApp
 from batterytray.trial import app as desktop
 from batterytray.trial.settings import DesktopConfig
@@ -19,6 +20,9 @@ from batterytray.trial.settings import DesktopConfig
     ("v3.0.0", "3.0.0-beta.1", True),
     ("v3.0.0-beta.1", "3.0.0", False),
     ("v2.3.2", "3.0.0-beta.1", False),
+    ("v3.0.1", "3.0.0-beta.1", True),
+    ("v3.0.1", "2.3.2", True),
+    ("v3.0.1", "3.0.1", False),
 ])
 def test_beta_update_order(latest, current, expected):
     assert update.is_newer(latest, current) is expected
@@ -49,7 +53,7 @@ def test_upgrade_preserves_legacy_settings(monkeypatch, tmp_path, poll, threshol
     assert beta._icon_name(device) == TrayApp._icon_name(device)
     assert desktop.device_row(device)["id"] == beta._icon_name(device)
     assert beta._icon_name(device) != desktop.TrialApp._icon_name(device)
-    assert "测试版" in beta._tray_art(device)[1]
+    assert beta._tray_art(device)[1].startswith(f"BatteryTray {__version__} · ")
 
 
 def test_bad_color_does_not_reset_legacy_settings(monkeypatch, tmp_path):
@@ -101,3 +105,188 @@ def test_missing_host_releases_mutex_before_fallback(tmp_path, monkeypatch):
     desktop.DesktopApp(cfg).run()
     assert len(classic) == 1 and classic[0].config is cfg
     assert classic[0].show_window_on_start
+
+
+@pytest.fixture
+def tray_window(tmp_path, monkeypatch):
+    """Run the desktop bridge without starting Tk, hardware or WebView2."""
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(desktop, "set_dpi_aware", lambda: 1)
+    monkeypatch.setattr(desktop, "effective_tray_theme", lambda theme: "light")
+    monkeypatch.setattr(desktop.subprocess, "Popen", Mock(side_effect=lambda *a, **kw: Mock()))
+    monkeypatch.setattr(desktop, "threading", Mock())
+    app = desktop.DesktopApp(DesktopConfig())
+    app._window = desktop.DesktopWindow(app)
+    return app._window
+
+
+@pytest.mark.parametrize("style", [0, 1, 2])
+def test_tray_icon_encodes_without_full_pillow_scan(tray_window, monkeypatch, style):
+    from PIL import Image
+
+    monkeypatch.setattr(Image, "init", Mock(side_effect=AssertionError("full codec scan")))
+    tray_window.app.config.style = style
+    for d in (None, Device("Mouse", 9, kind="mouse"), Device("Keyboard", 100, True, "keyboard")):
+        image, _ = tray_window.app._tray_art(d)
+        output = io.BytesIO()
+        image.save(output, "ICO")
+        output.seek(0)
+        with Image.open(output, formats=["ICO"]) as decoded:
+            assert decoded.size == image.size
+            assert decoded.convert("RGBA").tobytes() == image.convert("RGBA").tobytes()
+    Image.init.assert_not_called()
+
+
+@pytest.mark.parametrize("isolated", [False, True])
+def test_only_the_updatable_app_sends_its_version(tray_window, isolated):
+    tray_window.app.isolated = isolated
+    tray_window.show()
+    message = json.loads(tray_window.host.stdin.write.call_args.args[0])
+    assert message["version"] == (None if isolated else __version__)
+    tray_window.stop_host()
+
+
+def test_tray_queue_handles_open_refresh_and_exit_without_tk(tray_window):
+    window = tray_window
+    window.app._show_window()
+    window.post(window.set_update_available, True)
+    window.post(window.app._quit)
+    window.mainloop()
+    assert window.host is not None and window.update_available
+    assert window._root is None and window._closing
+    window.stop_host()
+
+
+def test_low_battery_switches_to_tk_once_and_preserves_pending_events(tray_window, monkeypatch):
+    from batterytray import toast, window as classic
+
+    root, notice = Mock(), Mock()
+    tk = Mock(return_value=root)
+    monkeypatch.setattr("tkinter.Tk", tk)
+    monkeypatch.setattr(classic, "pick_font_family", lambda root: "test")
+    monkeypatch.setattr(toast, "LowBatteryToast", notice)
+    window = tray_window
+    window.app._notify(Device("Mouse", 8))
+    window.app._notify(Device("Keyboard", 6))
+    window.post(window.set_update_available, True)
+    window.post(window.destroy)
+    root.mainloop.side_effect = window._drain
+    window.mainloop()
+    tk.assert_called_once_with()
+    root.withdraw.assert_called_once_with()
+    root.protocol.assert_called_once_with("WM_DELETE_WINDOW", window.app._quit)
+    root.mainloop.assert_called_once_with()
+    notice.assert_called_once_with(root, on_open=window.show)
+    assert [c.args for c in notice.return_value.show.call_args_list] == [("Mouse", 8), ("Keyboard", 6)]
+    assert window.update_available and window.host is None
+    root.destroy.assert_called_once_with()
+
+
+def test_native_dialogs_share_root_and_keep_original_mouse_identity(tray_window, monkeypatch):
+    from batterytray import diagnosticdialog, mousesettingsdialog, window as classic
+
+    root = Mock()
+    tk = Mock(return_value=root)
+    monkeypatch.setattr("tkinter.Tk", tk)
+    monkeypatch.setattr(classic, "pick_font_family", lambda root: "test")
+    update_dialog, diagnostic, mouse = Mock(), Mock(), Mock()
+    monkeypatch.setattr(classic, "show_update_dialog", update_dialog)
+    monkeypatch.setattr(diagnosticdialog, "DiagnosticDialog", diagnostic)
+    monkeypatch.setattr(mousesettingsdialog, "MouseSettingsDialog", mouse)
+    window = tray_window
+    window.open_update_check()
+    update_dialog.assert_called_once_with(root)
+    assert root.app is window.app
+    root.set_update_available(True)
+    assert window.update_available and window.host is None
+    update_dialog.return_value.winfo_exists.return_value = False
+    window.diagnose()
+    diagnostic.assert_called_once_with(root, "test", window.dpi)
+    diagnostic.return_value.winfo_exists.return_value = False
+    device = Device("Mouse", 79, kind="mouse", product_id=123, original_name="Original")
+    window.app.devices = [device]
+    window.show()
+    window._dispatch(window.host, {"op": "mouse", "id": TrayApp._icon_name(device)})
+    mouse.assert_called_once_with(root, "Original", 123, "test", window.dpi)
+    tk.assert_called_once_with()
+    window._disconnected(window.host)
+    assert window.app.fallback
+    root.destroy.assert_called_once_with()
+
+
+def test_tray_only_never_starts_webview_for_polls_or_updates(tray_window):
+    window = tray_window
+    window.publish()
+    window.set_update_available(True)
+    window.send("error", message="no UI")
+    window.stop_host()
+    window.show()
+    desktop.subprocess.Popen.assert_not_called()
+    assert not window.app.fallback
+
+
+@pytest.mark.parametrize("command", ["home", "settings", "panel"])
+def test_first_open_uses_latest_state_and_reuses_host(tray_window, command):
+    window = tray_window
+    window.set_update_available(True)
+    window.app.devices = [Device("Mouse", 61, kind="mouse")]
+    window.app.last_poll = "11:12:13"
+    window.publish(command)
+    host = window.host
+    first = json.loads(host.stdin.write.call_args.args[0])
+    assert first["cmd"] == command and first["openId"] == 1
+    assert first["devices"][0]["pct"] == 61 and first["updateAvailable"]
+    assert first["refreshed"] == "11:12:13"
+    assert first["devices"][0]["runtime"] == "正在收集电量数据…"
+    assert window._root is None
+    window.open_settings()
+    window._dispatch(host, {"op": "idle", "openId": 1})
+    assert window.host is host
+    desktop.subprocess.Popen.assert_called_once()
+    window.stop_host()
+    host.stdin.close.assert_called_once()
+    host.wait.assert_called_once()
+
+
+def test_idle_teardown_and_reopen_ignore_retired_host_messages(tray_window):
+    window = tray_window
+    window.show()
+    old = window.host
+    old.stdout = io.StringIO('{"op":"idle","openId":1}\n{"op":"fatal"}\n')
+    window._listen(old)
+    window._drain()
+    assert window.host is None and not window.app.fallback
+    worker = desktop.threading.Thread.call_args.kwargs
+    worker["target"](*worker["args"])
+    old.stdin.close.assert_called_once()
+    old.wait.assert_called_once()
+
+    window.app.devices = [Device("Keyboard", 74, kind="keyboard")]
+    window.publish()
+    assert window.host is None
+    window.toggle_panel()
+    current = window.host
+    assert current is not old
+    assert json.loads(current.stdin.write.call_args.args[0])["devices"][0]["pct"] == 74
+    window._dispatch(old, {"op": "fatal"})
+    window._disconnected(old)
+    assert not window.app.fallback and window.host is current
+    window._disconnected(current)
+    assert window.app.fallback
+    assert window._closing
+
+
+def test_delayed_launch_failure_uses_classic_fallback(tray_window):
+    desktop.subprocess.Popen.side_effect = FileNotFoundError
+    tray_window.open_settings()
+    assert tray_window.app.fallback and tray_window.host is None
+    assert tray_window._closing
+
+
+def test_broken_active_host_pipe_still_falls_back(tray_window):
+    tray_window.show()
+    tray_window.host.stdin.flush.side_effect = BrokenPipeError
+    tray_window.publish()
+    tray_window._drain()
+    assert tray_window.app.fallback
+    assert tray_window._closing

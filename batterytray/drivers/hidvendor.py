@@ -20,8 +20,7 @@ import hid
 
 from . import compx, hidsupport
 
-# The vendor collections are matched by vendor id and usage page, not by
-# product id, because one receiver may serve several model ids.
+
 @dataclass(frozen=True)
 class VendorProtocol:
     """One request/response description."""
@@ -48,6 +47,20 @@ class VendorProtocol:
     compx17: bool = False
 
 
+def _compx17(name: str, vid: int, pids: tuple[int, ...] = ()) -> VendorProtocol:
+    return VendorProtocol(
+        name=name, vendor_id=vid, product_ids=pids, usage_page=0xFF02,
+        report_id=0x08, payload=tuple(compx.frame(0x04)[1:]), compx17=True,
+        length=17, level_offset=6, level_max=100, wait_ms=100, retries=3,
+    )
+
+
+# F517 is also sold as Scyrox and other brands. Keep it out of the global
+# VID/PID model map. See ferloom/Wireless-Device-Battery-Monitor (compx.rs)
+# and wushuai0802/myfinder-device-battery (pulsar.py, EWEADN 8K).
+EWEADN_8K = _compx17("前行者 EWEADN 8K 无线鼠标", 0x3554, (0xF517,))
+
+
 PROTOCOLS: tuple[VendorProtocol, ...] = (
     # ATK / VXE / VGN, newer Nordic 54L15 design.
     VendorProtocol(
@@ -58,25 +71,11 @@ PROTOCOLS: tuple[VendorProtocol, ...] = (
         expect=((1, 0x72), (5, 0x07)), retries=3,
     ),
     # ATK / VXE / VGN, older Nordic 52840 design.
-    VendorProtocol(
-        name="ATK / VXE 无线鼠标",
-        vendor_id=0x373B, usage_page=0xFF02,
-        report_id=0x08,
-        payload=tuple(compx.frame(0x04)[1:]), compx17=True,
-        length=17, level_offset=6, level_max=100, wait_ms=100,
-        retries=3,
-    ),
-    VendorProtocol(
-        name="VXE / VGN 无线鼠标",
-        vendor_id=0x3554, usage_page=0xFF02,
-        report_id=0x08,
-        payload=tuple(compx.frame(0x04)[1:]), compx17=True,
-        length=17, level_offset=6, level_max=100, wait_ms=100,
-        retries=3,
-        # The AULA keyboards share this collection but answer with the
-        # 20 byte frame instead, so they are left to the newer driver.
-        product_ids=(0xF58A, 0xF58E, 0xF503, 0xFB3E, 0xF524, 0xF5F7),
-    ),
+    _compx17("ATK / VXE 无线鼠标", 0x373B),
+    # AULA keyboards on the same page use the 20-byte frame in vendor2.
+    _compx17("VXE / VGN 无线鼠标", 0x3554,
+             (0xF58A, 0xF58E, 0xF503, 0xFB3E, 0xF524, 0xF5F7)),
+    EWEADN_8K,
     # Endgame Gear XM2w / OP1W.
     VendorProtocol(
         name="Endgame Gear 无线鼠标",
@@ -172,6 +171,8 @@ def _path_text(path: bytes | str) -> str:
 
 
 def _matches(protocol: VendorProtocol, data: bytes) -> bool:
+    if protocol is EWEADN_8K and len(data) != protocol.length:
+        return False
     if protocol.compx17:
         return compx.is_battery_reply(data)
     return all(len(data) > i and data[i] == value for i, value in protocol.expect)
@@ -195,6 +196,8 @@ def _read_until(handle, length: int, protocol: VendorProtocol,
 
 def _query(handle, protocol: VendorProtocol) -> bytes:
     """Sends one request and returns the response."""
+    if protocol is EWEADN_8K and not hidsupport.supports_io_report(handle, 0x08, 17):
+        raise HidVendorError("报告 08 的输入输出不符合 17 字节协议，未发送查询")
     body = bytes([protocol.report_id] + list(protocol.payload))
     if len(body) > protocol.length:
         raise HidVendorError("请求长度超过报告长度")
@@ -266,6 +269,9 @@ def _candidate_interfaces() -> list[tuple[dict, VendorProtocol]]:
             if protocol.product_ids:
                 if dev.get("product_id") not in protocol.product_ids:
                     continue
+            if protocol is EWEADN_8K and not hidsupport.matches_ff02_collection(
+                    dev, "EWEADN 8K", 5):
+                continue
             path = _path_text(dev.get("path", ""))
             key = (vid, protocol.report_id, path.lower())
             if key in seen:

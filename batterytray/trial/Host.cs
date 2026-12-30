@@ -17,6 +17,9 @@ internal sealed class Desktop : ApplicationContext
 {
     private readonly Control dispatcher = new Control();
     private readonly Dictionary<string, Surface> windows = new Dictionary<string, Surface>();
+    // Reuse warm views for quick tray clicks. The tray process owns shutdown.
+    private readonly System.Windows.Forms.Timer idle = new System.Windows.Forms.Timer { Interval = 10000 };
+    private int openId;
     private readonly StreamWriter output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
     private readonly JavaScriptSerializer json = new JavaScriptSerializer();
     private readonly string document = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui.html"));
@@ -46,6 +49,13 @@ internal sealed class Desktop : ApplicationContext
     {
         try
         {
+            idle.Tick += (s, e) => {
+                idle.Stop();
+                if (exiting) return;
+                foreach (var window in windows.Values) if (window.Wanted) return;
+                try { output.WriteLine(json.Serialize(new { op = "idle", openId = openId })); }
+                catch (IOException) { Quit(); }
+            };
             environment = await CoreWebView2Environment.CreateAsync(null, profile);
             new Thread(ReadInput) { IsBackground = true }.Start();
         }
@@ -85,7 +95,10 @@ internal sealed class Desktop : ApplicationContext
             latest = data;
             if (cmd == "saved" && windows.ContainsKey("settings")) windows["settings"].Dismiss();
             if (cmd == "home" || cmd == "settings" || cmd == "panel")
+            {
+                if (data.ContainsKey("openId")) openId = Convert.ToInt32(data["openId"]);
                 Open(cmd, 0);
+            }
             else
                 foreach (var form in windows.Values) if (form.Visible) form.Send(line);
         }
@@ -96,11 +109,19 @@ internal sealed class Desktop : ApplicationContext
     {
         if (latest == null || exiting) return;
         if (key != "panel" && windows.ContainsKey("panel")) windows["panel"].Dismiss();
+        idle.Stop();
         Surface form;
         if (!windows.TryGetValue(key, out form))
         {
             form = new Surface(this, key);
             windows.Add(key, form);
+            // A direct WM_CLOSE can close the form instead of hiding it.
+            // Never reuse a disposed WebView or count it as an open window.
+            form.FormClosed += (s, e) => {
+                if (exiting) return;
+                windows.Remove(key);
+                OnDismissed();
+            };
             form.Initialize(environment, document);
         }
         if (form.Wanted)
@@ -110,6 +131,14 @@ internal sealed class Desktop : ApplicationContext
             return;
         }
         form.Request(tab);
+    }
+
+    public void OnDismissed()
+    {
+        if (exiting) return;
+        // A window awaiting its first WebView layout is wanted but not visible.
+        foreach (var window in windows.Values) if (window.Wanted) return;
+        idle.Start();
     }
 
     public string Snapshot(string key, int tab)
@@ -154,6 +183,7 @@ internal sealed class Desktop : ApplicationContext
     {
         if (exiting) return;
         exiting = true;
+        idle.Dispose();
         foreach (var form in windows.Values) form.Dispose();
         ExitThread();
     }
@@ -344,7 +374,9 @@ internal sealed class Surface : Form
 
     public void Dismiss()
     {
+        if (!Wanted) return;
         Wanted = false;
         Hide();
+        app.OnDismissed();
     }
 }

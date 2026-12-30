@@ -14,7 +14,7 @@ const devices = ['mouse','keyboard','headset','controller'].map((kind,i)=>({
  runtime:['约 1 小时 15 分钟充满','约 50 分钟充满','','约剩 2.5 小时'][i],
  details:[['连接方式','蓝牙'],['状态','已连接']]
 }));
-const state = { settings, devices, taskDark:true, failed:false, refreshed:'09:16:00', tab:0, beta:true };
+const state = { settings, devices, taskDark:true, failed:false, refreshed:'09:16:00', tab:0, version:'3.0.1' };
 const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,736,740,780,1024];
 (async()=>{
  const b=await chromium.launch({channel:'msedge',headless:true});
@@ -121,11 +121,12 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   await button('tab',2).click();
   assert.equal(await p.locator('[data-key="threshold"]').inputValue(),'17');
   await resize(438);await open('home');await capture('home');
-  assert.equal(await p.locator('.workspace .brand small').innerText(),'测试版');
+  assert.equal(await p.locator('.workspace .brand small').innerText(),state.version);
   await button('update').click();assert(await posted('update'));
   await incoming({...state,cmd:'snapshot',updateAvailable:true});
   assert.match(await button('update').innerText(),/有新版本/);
-  await open('home',{beta:false});
+  await open('home',{version:null});
+  assert.equal(await p.locator('.workspace .brand small').innerText(),'试用版');
   assert.equal(await button('update').count(),0);
   await open('home');
   await button('details').click();await p.locator('.details').waitFor();

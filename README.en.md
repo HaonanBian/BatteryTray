@@ -1,6 +1,6 @@
 # BatteryTray
 
-[中文说明](README.md) · [Download the beta](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.0-beta.1) · [Stable 2.3.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.1) · [Report a device issue](https://github.com/HaonanBian/BatteryTray/issues)
+[中文说明](README.md) · [Download 3.0.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.1) · [Classic 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [Report a device issue](https://github.com/HaonanBian/BatteryTray/issues)
 
 Click a Windows tray icon to check your wireless mouse, keyboard, Bluetooth headset and controller batteries. BatteryTray estimates time left and time to full from each device’s history. It alerts you at 20% by default.
 
@@ -8,9 +8,11 @@ Click a Windows tray icon to check your wireless mouse, keyboard, Bluetooth head
 
 ## Get started
 
-**[3.0.0-beta.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.0-beta.1) is a Windows x64 test release.** To upgrade from 2.x, right-click the tray icon and choose **检查更新** (Check for updates). You can skip this version to stay on 2.3.1. The beta keeps your device names, preferences and battery history.
+**[3.0.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.1) is available for Windows x64.** To upgrade from 2.x or 3.0.0-beta.1, right-click the tray icon and choose **检查更新** (Check for updates). Your device names, preferences and battery history carry over.
 
-1. Choose the [installer](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.0-beta.1/BatteryTray-Setup-3.0.0-beta.1.exe), [standalone EXE](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.0-beta.1/BatteryTray-3.0.0-beta.1.exe) or [portable ZIP](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.0-beta.1/BatteryTray-3.0.0-beta.1-portable.zip).
+About 10 seconds after the last window closes, BatteryTray releases its WebView2 processes. Battery polling and low battery alerts continue. Reopening a window loads the interface again.
+
+1. Choose the [installer](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.1/BatteryTray-Setup-3.0.1.exe), [standalone EXE](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.1/BatteryTray-3.0.1.exe) or [portable ZIP](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.1/BatteryTray-3.0.1-portable.zip).
 2. Click the battery icon near the clock. The first row has shortcuts to the main window and settings. Expand the tray if the icon is hidden.
 3. Choose a theme under **设置 → 外观**. Switch between a numeric battery and two ring styles. The new interface uses Microsoft Edge WebView2 and falls back to the classic window if the runtime cannot start.
 
@@ -38,6 +40,8 @@ BatteryTray reads supported USB receivers directly and uses battery information 
 | --- | --- |
 | Wireless mice | Razer Viper V3 Pro, ASUS ROG Keris Wireless AimPoint, Logitech HID++ 2.0, ATK, VXE and VGN |
 | Wireless keyboards | Selected Logitech, ASUS ROG, Keychron and AULA models |
+| EWEADN 8K mouse | Experimental support for `3554:F517`. The product name and interface must also match. Hardware verification is pending. |
+| MCHOSE 2.4G keyboards | Experimental support for `41E4:2001`. Battery queries run only for recognized keyboard models. Hardware verification is pending. |
 | AJAZZ AK980 MAX | Experimental USB support in 2.3.1 for `0C45:8043`. Battery level and charging state still need hardware verification. |
 | Headsets | Bluetooth models that report charge to Windows, including Sony WH-CH720N |
 | Game controllers | Wireless Xbox controllers report charge in steps through XInput |

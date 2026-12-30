@@ -97,7 +97,7 @@ function homeWindow(rows,p){
  const heading='<div class="bar-heading"><h2>我的设备</h2>'+mark+'</div>';
  const label=snapshot.failed?'刷新失败，请查看设备诊断':rows.filter(d=>d.connected).length+' 个已连接'+
    (snapshot.refreshed?' · '+escapeText(snapshot.refreshed)+' 更新':'');
- const check=snapshot.beta?button('update',0,(snapshot.updateAvailable?'● 有新版本':'检查更新'),'text-action',undefined,'检查更新'):'';
+ const check=snapshot.version?button('update',0,(snapshot.updateAvailable?'● 有新版本':'检查更新'),'text-action',undefined,'检查更新'):'';
  const footer='<footer class="window-end"><span role="status">'+label+'</span>'+check+
   button('refresh',0,svg('reload',14)+(refreshing?'刷新中…':'刷新'),'text-action')+'</footer>';
  return '<main class="device-home sheet" aria-label="BatteryTray 主窗口">'+header+heading+roster+footer+'</main>';

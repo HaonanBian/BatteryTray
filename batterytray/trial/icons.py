@@ -3,6 +3,9 @@
 from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFont
+# pystray saves PNG-backed ICO files. Register both encoders before the
+# first tray thread saves an image, so Pillow needn't load every format.
+from PIL import IcoImagePlugin, PngImagePlugin  # noqa: F401
 
 from ..icon import _solid_device, build_device_icon, effective_tray_theme
 

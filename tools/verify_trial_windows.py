@@ -7,6 +7,7 @@ import sys
 import time
 import uuid
 
+import win32con
 import win32gui
 import win32process
 
@@ -78,9 +79,13 @@ def verify():
     devices = [device_row(Device("设备 " + kind, level, kind=kind)) for kind, level in
                zip(("mouse", "keyboard", "headset", "controller"), (48, 72, 100, 16))]
     cfg = DesktopConfig()
+    open_id = 0
 
     def step(cmd, titles):
-        message = dict(cmd=cmd, settings=cfg.controls(), devices=devices, taskDark=True,
+        nonlocal open_id
+        if cmd in ("home", "settings", "panel"):
+            open_id += 1
+        message = dict(cmd=cmd, openId=open_id, settings=cfg.controls(), devices=devices, taskDark=True,
                        refreshed="12:00:00", failed=False)
         program.stdin.write(json.dumps(message) + "\n")
         program.stdin.flush()
@@ -106,7 +111,18 @@ def verify():
         step("panel", ["我的设备"])
         devices.clear()
         step("snapshot", ["我的设备"])
-        step("settings", ["我的设备", "设置"])
+        windows = step("settings", ["我的设备", "设置"])
+        win32gui.PostMessage(windows["我的设备"], win32con.WM_CLOSE, 0, 0)
+        step("snapshot", ["设置"])
+        time.sleep(10.5)  # A still-open settings window must prevent idle.
+        windows = step("home", ["我的设备", "设置"])
+        for handle in windows.values():
+            win32gui.PostMessage(handle, win32con.WM_CLOSE, 0, 0)
+        step("snapshot", [])
+        time.sleep(1)
+        step("panel", ["电量"])
+        step("panel", [])
+        time.sleep(11)
     finally:
         program.stdin.close()
         try:
@@ -117,8 +133,9 @@ def verify():
             raise
         messages = [json.loads(line) for line in program.stdout]
     assert program.returncode == 0
-    assert messages == [dict(op="save", settings=cfg.controls())], messages
-    print("Host startup, UI Automation selections, save, reopen, panel toggle, clean shutdown OK.")
+    assert messages == [dict(op="save", settings=cfg.controls()),
+                        dict(op="idle", openId=open_id)], messages
+    print("Host startup, selections, save, reopen, panel toggle, idle and shutdown OK.")
 
 
 if __name__ == "__main__":
