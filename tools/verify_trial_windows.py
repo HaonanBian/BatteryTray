@@ -14,6 +14,7 @@ import win32process
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from batterytray import __version__
 from batterytray.app import Device
 from batterytray.trial.app import device_row
 from batterytray.trial.settings import DesktopConfig
@@ -26,7 +27,7 @@ def views(pid):
         if (win32process.GetWindowThreadProcessId(hwnd)[1] == pid
                 and win32gui.IsWindowVisible(hwnd)):
             title = win32gui.GetWindowText(hwnd)
-            if title.startswith("BatteryTray 试用版 · "):
+            if title.startswith("BatteryTray · "):
                 result[title.split(" · ")[1]] = hwnd
         return True
 
@@ -34,9 +35,9 @@ def views(pid):
     return result
 
 
-def choose_appearance(hwnd):
+def interact(hwnd, actions):
     # WebView2's UI Automation activation differs from a DOM click. Only
-    # operate on descendants of this test process's settings window.
+    # operate on descendants of this test process's window.
     script = r"""
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName UIAutomationClient
@@ -52,6 +53,15 @@ def choose_appearance(hwnd):
         }
         throw "Missing control $name"
     }
+    $invoke = [System.Windows.Automation.InvokePattern]::Pattern
+    """
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                    script.replace("HANDLE", str(hwnd)) + actions], check=True, timeout=25,
+                   creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def choose_appearance(hwnd):
+    interact(hwnd, r"""
     $toggle = [System.Windows.Automation.TogglePattern]::Pattern
     foreach ($name in '紫藤', '浅色', '纤细圆环', '设备') {
         (Find-TrialControl $name).GetCurrentPattern($toggle).Toggle()
@@ -61,18 +71,15 @@ def choose_appearance(hwnd):
         }
         if ($i -eq 20) { throw "Selection did not change for $name" }
     }
-    (Find-TrialControl '保存').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    """
-    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                    script.replace("HANDLE", str(hwnd))], check=True, timeout=25,
-                   creationflags=subprocess.CREATE_NO_WINDOW)
+    (Find-TrialControl '保存').GetCurrentPattern($invoke).Invoke()
+    """)
 
 
 def verify():
     host = ROOT / "build/trial/host"
     profile = ROOT / "build/trial" / ("check-" + uuid.uuid4().hex[:8])
     program = subprocess.Popen(
-        [str(host / "BatteryTray.UI.exe"), str(profile)], cwd=host,
+        [str(host / "BatteryTray.UI.exe"), str(profile), "BatteryTray"], cwd=host,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
@@ -81,14 +88,16 @@ def verify():
     cfg = DesktopConfig()
     open_id = 0
 
-    def step(cmd, titles):
+    def step(cmd, titles, **fields):
         nonlocal open_id
-        if cmd in ("home", "settings", "panel"):
+        if cmd in ("home", "settings", "panel", "update"):
             open_id += 1
         message = dict(cmd=cmd, openId=open_id, settings=cfg.controls(), devices=devices, taskDark=True,
-                       refreshed="12:00:00", failed=False)
+                       refreshed="12:00:00", failed=False, version=__version__, **fields)
         program.stdin.write(json.dumps(message) + "\n")
         program.stdin.flush()
+        if titles is None:
+            return
         end = time.monotonic() + 15
         while program.poll() is None and time.monotonic() < end:
             visible = views(program.pid)
@@ -102,7 +111,21 @@ def verify():
         raise AssertionError((cmd, views(program.pid), program.poll()))
 
     try:
-        step("home", ["我的设备"])
+        windows = step("home", ["我的设备"])
+        interact(windows["我的设备"], "(Find-TrialControl '检查更新').GetCurrentPattern($invoke).Invoke()")
+        # Simulate a result and a poll racing the initial WebView navigation.
+        step("update", None, updateState=dict(phase="checking"))
+        step("updateState", None, updateState=dict(phase="current"))
+        both = ["我的设备", "检查更新"]
+        windows = step("snapshot", both)
+        dialog = windows["检查更新"]
+        interact(dialog, "(Find-TrialControl '重新检查').GetCurrentPattern($invoke).Invoke()")
+        offer = dict(phase="available", version="3.0.3", notes="测试更新内容", automatic=True)
+        step("updateState", both, updateState=offer)
+        assert step("update", both, updateState=offer)["检查更新"] == dialog
+        first_update = open_id
+        interact(dialog, "(Find-TrialControl '跳过此版本').GetCurrentPattern($invoke).Invoke()")
+        step("dismissUpdate", ["我的设备"])
         windows = step("settings", ["我的设备", "设置"])
         choose_appearance(windows["设置"])
         cfg.theme, cfg.mode, cfg.style = 3, 1, 1
@@ -116,8 +139,13 @@ def verify():
         step("snapshot", ["设置"])
         time.sleep(10.5)  # A still-open settings window must prevent idle.
         windows = step("home", ["我的设备", "设置"])
+        step("update", ["我的设备", "设置", "检查更新"],
+             updateState=dict(phase="downloading", version="3.0.3", percent=42))
+        second_update = open_id
         for handle in windows.values():
             win32gui.PostMessage(handle, win32con.WM_CLOSE, 0, 0)
+        dialog = step("snapshot", ["检查更新"])["检查更新"]
+        interact(dialog, "(Find-TrialControl '在后台继续').GetCurrentPattern($invoke).Invoke()")
         step("snapshot", [])
         time.sleep(1)
         step("panel", ["电量"])
@@ -133,9 +161,11 @@ def verify():
             raise
         messages = [json.loads(line) for line in program.stdout]
     assert program.returncode == 0
-    assert messages == [dict(op="save", settings=cfg.controls()),
+    assert messages == [dict(op="update"), dict(op="updateAction", action="check"),
+                        dict(op="updateAction", action="skip"), dict(op="updateClosed", openId=first_update),
+                        dict(op="save", settings=cfg.controls()), dict(op="updateClosed", openId=second_update),
                         dict(op="idle", openId=open_id)], messages
-    print("Host startup, selections, save, reopen, panel toggle, idle and shutdown OK.")
+    print("Update check, retry, skip, background download, settings, panel, idle and shutdown OK.")
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ const devices = ['mouse','keyboard','headset','controller'].map((kind,i)=>({
  runtime:['约 1 小时 15 分钟充满','约 50 分钟充满','','约剩 2.5 小时'][i],
  details:[['连接方式','蓝牙'],['状态','已连接']]
 }));
-const state = { settings, devices, taskDark:true, failed:false, refreshed:'09:16:00', tab:0, version:'3.0.1' };
+const state = { settings, devices, taskDark:true, failed:false, refreshed:'09:16:00', tab:0, version:'3.0.2' };
 const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,736,740,780,1024];
 (async()=>{
  const b=await chromium.launch({channel:'msedge',headless:true});
@@ -57,6 +57,7 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   await p.locator('[data-key="on1"]').check();
   assert.equal(await p.locator('[data-kind="keyboard"]').innerText(),'保存后检测');
   await open('settings');await capture('settings');
+  assert.equal(await p.locator('.preferences .brand small').innerText(),state.version);
   let count=0;
   for (const width of widths){
    await resize(width);
@@ -121,7 +122,9 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   await button('tab',2).click();
   assert.equal(await p.locator('[data-key="threshold"]').inputValue(),'17');
   await resize(438);await open('home');await capture('home');
-  assert.equal(await p.locator('.workspace .brand small').innerText(),state.version);
+  assert.equal(await p.locator('.workspace .brand').innerText(),'BatteryTray');
+  assert.equal(await p.locator('.workspace .brand small').count(),0);
+  assert(!(await p.locator('.workspace').innerText()).includes(state.version));
   await button('update').click();assert(await posted('update'));
   await incoming({...state,cmd:'snapshot',updateAvailable:true});
   assert.match(await button('update').innerText(),/有新版本/);
@@ -139,6 +142,83 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   await open('home',{devices:[{...devices[0],name:'<b>不渲染标签</b>',pct:0},{...devices[1],pct:null,connected:false}]});
   assert.equal(await p.locator('.model b').count(),0);
   assert.match(await p.locator('.lowest').innerText(),/0%/);
+  const changeUpdate=updateState=>incoming({cmd:'updateState',updateState});
+  const updateAction=async action=>{
+   await button('updateAction',action).click();
+   assert.deepEqual(await posted('updateAction'),{op:'updateAction',action});
+  };
+  const release={phase:'available',version:'3.0.3',automatic:true,setup:true,size:'11.7 MB',
+   notes:'· 检查更新窗口跟随应用主题和明暗模式。\n· 主窗口标题更简洁，版本号可在设置中查看。'};
+  const progress={phase:'downloading',version:release.version,percent:42,received:'4.9 MB',size:release.size};
+  const phases=[{phase:'checking'},{phase:'current'},release,{phase:'checkFailed',reason:'无法连接到 GitHub，请检查网络后重试。'},
+    progress,{phase:'retrying',version:release.version,attempt:1,reason:'连接超时'},
+    {...release,phase:'installFailed',reason:'下载中断，请重试。'},{phase:'done'}];
+  let layouts=0;
+  for(const width of [320,438]){
+   await resize(width);
+   for(const mode of [1,2])for(const theme of [0,1,2,3,4,5]){
+    await open('update',{settings:{...settings,mode,theme},updateState:phases[0]});
+    for(const updateState of phases){
+     await changeUpdate(updateState);
+     const fits=await p.evaluate(()=>{
+      const frame=document.querySelector('.update-window');
+      const body=frame.getBoundingClientRect();
+      return getComputedStyle(frame).borderRadius==='16px'&&frame.scrollWidth<=frame.clientWidth&&
+       frame.querySelector('.brand').innerText==='BatteryTray'&&
+       [...frame.querySelectorAll('button,.roster,.update-notes')].every(item=>{
+        const r=item.getBoundingClientRect();
+        return r.left>=body.left && r.right<=body.right && r.bottom<=body.bottom &&
+         item.scrollWidth<=item.clientWidth;
+       });
+     });
+     assert(fits,JSON.stringify({width,mode,theme,phase:updateState.phase}));
+     if(width===438&&theme===0)await capture('update-'+updateState.phase+'-'+(mode===1?'light':'dark'));
+     layouts++;
+    }
+   }
+  }
+  await changeUpdate({phase:'current'});
+  assert.match(await p.locator('.update-summary').innerText(),/已是最新版本/);
+  assert((await p.locator('.update-summary').innerText()).includes(state.version));
+  await updateAction('check');
+  await changeUpdate({phase:'checkFailed',reason:'<b>网络超时</b>'});
+  assert.equal(await p.locator('.update-detail b').count(),0);
+  await updateAction('check');
+  await changeUpdate({...release,version:'<b>3.0.3</b>',notes:'<img src=x>\n'+'长说明'.repeat(420)});
+  const notes=p.locator('.update-notes');
+  assert.equal(await p.locator('.roster img,.roster b').count(),0);
+  assert(await notes.evaluate(e=>e.scrollHeight>e.clientHeight&&e.scrollWidth===e.clientWidth));
+  await notes.focus();await notes.evaluate(e=>e.scrollTop=100);
+  await incoming({...state,cmd:'snapshot'});
+  await incoming({cmd:'error',message:'无法保存设置'});
+  assert.match(await p.locator('.update-summary').innerText(),/发现新版本/);
+  assert(await notes.evaluate(e=>e.scrollTop===100&&document.activeElement===e));
+  const custom={...settings,custom:true,night:['#B8EDCE','#18231D',null]};
+  await incoming({...state,cmd:'saved',settings:custom});
+  assert.equal(await p.locator('.update-window').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(24, 35, 29)');
+  assert(await notes.evaluate(e=>e.scrollTop===100));
+  await changeUpdate(release);
+  for(const action of ['notes','setup','skip','install'])await updateAction(action);
+  await changeUpdate({...progress,percent:null,size:''});
+  assert(await p.locator('progress').evaluate(e=>e.position===-1));
+  await button('hide').first().focus();
+  await changeUpdate(progress);
+  assert(await p.locator('progress').evaluate(e=>e.value===42&&document.activeElement.dataset.op==='hide'));
+  await changeUpdate(phases[5]);assert.match(await p.locator('.update-summary').innerText(),/重试/);
+  await changeUpdate(phases[6]);await updateAction('install');
+  await changeUpdate(phases[7]);assert.equal(await p.locator('[data-op=updateAction]').count(),0);
+  await changeUpdate({...release,automatic:false,setup:false,notes:''});
+  assert.equal(await p.locator('.update-notes,[data-value=install],[data-value=setup]').count(),0);
+  await updateAction('notes');
+  await p.keyboard.press('Escape');assert(await posted('hide'));
+  await p.emulateMedia({colorScheme:'light'});
+  await open('update',{settings:{...settings,mode:0},updateState:release});
+  const background=()=>p.locator('.update-window').evaluate(e=>getComputedStyle(e).backgroundColor);
+  const light=await background();
+  await p.emulateMedia({colorScheme:'dark'});
+  await p.waitForFunction(bg=>getComputedStyle(document.querySelector('.update-window')).backgroundColor!==bg,light);
+  assert.equal(await p.locator('.update-notes').innerText(),release.notes);
+  console.log(layouts,'update layouts, actions, progress, polling, plain text and custom colors passed.');
   await resize(386);await open('panel');await capture('panel');
   const mouse={...devices[0],name:'Razer Viper V3 Pro Wireless',pct:82,charging:false,runtime:'正在收集电量数据…'};
   await open('panel',{devices:[mouse]});await capture('panel-single');

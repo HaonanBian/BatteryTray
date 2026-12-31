@@ -14,7 +14,6 @@ it instead of reading it.
 
 from __future__ import annotations
 
-import re
 import tkinter as tk
 from tkinter import font as tkfont
 import webbrowser
@@ -22,6 +21,7 @@ import webbrowser
 from . import __version__
 from .dialog import prepare_dialog
 from .dpi import scale_font, scale_pixels
+from .release_notes import clean_notes
 from .widgets import (
     ACCENT,
     BG,
@@ -44,39 +44,6 @@ BADGE_INK = "#20252C"
 
 # The colour of the bar that shows the download.
 PROGRESS_TRACK = "#161B20"
-
-
-def clean_notes(text: str) -> str:
-    """Returns the release notes as plain lines, without Markdown marks.
-
-    A release body is Markdown: headings carry ``##``, lists carry ``-`` and
-    emphasis carries ``**``. Shown as it comes from GitHub, the user reads
-    the punctuation instead of the words. Headings lose their marks, list
-    markers become a bullet, links keep their text, and blank runs collapse
-    to one empty line.
-    """
-    cleaned: list[str] = []
-    for raw in (text or "").splitlines():
-        line = raw.strip()
-        if re.fullmatch(r"[-*_]{3,}", line):
-            continue
-        line = re.sub(r"^#{1,6}\s*", "", line)
-        line = re.sub(r"^>\s?", "", line)
-        line = re.sub(r"^\[(?:x|X| )?\]\s*", "", line)
-        line = re.sub(r"^[-*+•]\s+", "· ", line)
-        line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", line)
-        line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
-        line = re.sub(r"<[^>]+>", "", line)
-        line = line.replace("`", "").replace("**", "").replace("__", "")
-        line = re.sub(r"(?<!\w)[*_]([^_*]+)[*_](?!\w)", r"\1", line)
-        line = line.replace("~~", "").strip()
-        if line:
-            cleaned.append(line)
-        elif cleaned and cleaned[-1]:
-            cleaned.append("")
-    while cleaned and not cleaned[-1]:
-        cleaned.pop()
-    return "\n".join(cleaned)
 
 
 def pick_font_family(root: tk.Misc) -> str:

@@ -84,6 +84,11 @@ function homeRow(d,i){
   '<strong class="model">'+name+'</strong>'+desc+'</button><div class="tools">'+pct+controls+'</div>'+details+'</div>';
 }
 
+function titleBar(closeLabel,tools=''){
+ return '<header class="bar-title">'+brand(snapshot.version?'':channel())+'<div class="tools">'+tools+
+  button('hide',0,svg('close',15),'tool',undefined,closeLabel)+'</div></header>';
+}
+
 function homeWindow(rows,p){
  const attention=lowest(rows);
  const warning=attention && status(attention)[1]==='low';
@@ -91,8 +96,7 @@ function homeWindow(rows,p){
  workspace.style.setProperty('--status-bg',bg);
  workspace.style.setProperty('--status-ink',readable(warning?(p.invert?'#FFA496':'#B22D23'):p.tone,bg));
  const mark=attention?'<span class="lowest">'+(warning?svg('alert',14):svg('check',13))+'最低 '+attention.pct+'%</span>':'';
- const header='<header class="bar-title">'+brand()+'<div class="tools">'+button('settings',0,svg('gear',18),'tool',undefined,'打开设置')+
-  button('hide',0,svg('close',15),'tool',undefined,'隐藏主窗口')+'</div></header>';
+ const header=titleBar('隐藏主窗口',button('settings',0,svg('gear',18),'tool',undefined,'打开设置'));
  const roster='<div class="roster">'+(rows.length?rows.map(homeRow).join(''):emptyList())+'</div>';
  const heading='<div class="bar-heading"><h2>我的设备</h2>'+mark+'</div>';
  const label=snapshot.failed?'刷新失败，请查看设备诊断':rows.filter(d=>d.connected).length+' 个已连接'+
@@ -101,6 +105,74 @@ function homeWindow(rows,p){
  const footer='<footer class="window-end"><span role="status">'+label+'</span>'+check+
   button('refresh',0,svg('reload',14)+(refreshing?'刷新中…':'刷新'),'text-action')+'</footer>';
  return '<main class="device-home sheet" aria-label="BatteryTray 主窗口">'+header+heading+roster+footer+'</main>';
+}
+
+function updateWindow(state){
+ const {phase,reason,notes,automatic,setup}=state;
+ const current='当前版本 '+escapeText(snapshot.version);
+ const version=escapeText(state.version||'');
+ const offer=phase==='available'||phase==='installFailed';
+ const downloading=phase==='downloading'||phase==='retrying';
+ const action=(key,text,cls='text-action')=>button('updateAction',key,text,cls);
+ const close=text=>button('hide',0,text,'bt-action');
+ const retry=action('check',svg('reload',14)+'重新检查');
+ const main='bt-action main-action';
+ const external=svg('external',13);
+ let icon='reload', title='', detail=current, links='', buttons='', extra='';
+ switch(phase){
+  case 'checking':
+   title='正在检查更新…';
+   break;
+  case 'current':
+   icon='check';title='已是最新版本';
+   buttons=close('完成');
+   break;
+  case 'checkFailed':
+   icon='alert';title='检查更新失败';
+   detail=escapeText(reason);
+   buttons=close('关闭')+action('check','重试',main);
+   break;
+  case 'available':
+  case 'installFailed':
+   icon=phase==='available'?'download':'alert';
+   title=phase==='available'?'发现新版本 '+version:'更新到 '+version+' 失败';
+   detail+=state.size?' · '+escapeText(state.size):'';
+   if(reason)detail+='<div class="update-error">'+escapeText(reason)+'</div>';
+   if(notes)extra='<div class="update-notes" tabindex="0" aria-label="更新内容">'+escapeText(notes)+'</div>';
+   if(automatic)links+=action('notes','发行说明'+external);
+   if(setup)links+=action('setup','下载安装包'+external);
+   buttons=action('skip','跳过此版本')+close('稍后')+
+    (automatic?action('install',phase==='available'?'下载更新':'重试',main):action('notes','前往下载页'+external,main));
+   break;
+  case 'downloading':
+  case 'retrying':
+   icon=phase==='retrying'?'reload':'download';
+   title=phase==='retrying'?'正在重试下载…':'正在下载 '+version;
+   detail=phase==='retrying'?'第 '+escapeText(state.attempt)+' 次下载失败，'+escapeText(reason):
+    '下载完成后，BatteryTray 将自动重启。';
+   extra='<div class="update-progress"><progress max="100" aria-label="下载进度"></progress><div><span></span><b></b></div></div>';
+   buttons=close('在后台继续');
+   break;
+  case 'done':
+   icon='check';title='更新完成';detail='正在重启 BatteryTray…';
+   break;
+ }
+ const heading='<div class="bar-heading"><h2>检查更新</h2>'+((offer||phase==='current')?retry:'')+'</div>';
+ const card='<div class="roster"><div class="update-summary" role="status">'+
+  '<span class="update-icon '+icon+'">'+svg(icon,22)+'</span><div><strong>'+title+'</strong>'+
+  '<div class="update-detail">'+detail+'</div></div></div>'+extra+
+  (links?'<div class="update-links">'+links+'</div>':'')+'</div>';
+ return '<main class="device-home sheet update-window" aria-label="检查更新">'+titleBar('关闭检查更新')+
+  heading+card+(buttons?'<footer class="bt-actions">'+buttons+'</footer>':'')+'</main>';
+}
+
+function paintProgress({percent,received,size}){
+ const progress=workspace.querySelector('.update-progress');
+ if(!progress)return;
+ const bar=progress.querySelector('progress');
+ if(percent==null)bar.removeAttribute('value');else bar.value=percent;
+ progress.querySelector('span').textContent=(received||'')+(size?' / '+size:'');
+ progress.querySelector('b').textContent=percent==null?'':percent+'%';
 }
 
 function flyRow(d,i){
@@ -125,14 +197,24 @@ function quickPanel(rows){
   '<div class="fly-line">'+item+(i===0?shortcuts:'')+'</div>').join('')+'</section>';
 }
 
-function redraw(){
- if(view==='settings'){render();return}
+function paintWorkspace(){
  paint();
  const p=palette();
  workspace.style.setProperty('--body-ink',readable(p.ink,p.paper));
  workspace.style.setProperty('--green-ink',readable(p.invert?'#69D6A6':'#087750',p.paper));
  workspace.style.setProperty('--low-ink',readable(p.invert?'#FFA398':'#BD342E',p.paper));
- workspace.innerHTML=view==='home'?homeWindow(snapshot.devices,p):quickPanel(snapshot.devices.filter(d=>d.connected));
+ return p;
+}
+
+function redraw(){
+ if(view==='settings'){render();return}
+ const p=paintWorkspace();
+ if(view==='update'){
+  workspace.innerHTML=updateWindow(snapshot.updateState);
+  paintProgress(snapshot.updateState);
+ }else{
+  workspace.innerHTML=view==='home'?homeWindow(snapshot.devices,p):quickPanel(snapshot.devices.filter(d=>d.connected));
+ }
 }
 
 function rename(){
@@ -143,7 +225,9 @@ workspace.addEventListener('click',event=>{
  const b=event.target.closest('button[data-op]');
  if(!b)return;
  const op=b.dataset.op, d=snapshot.devices[Number(b.dataset.value)];
- if(op==='refresh'){
+ if(op==='updateAction'){
+  send(op,{action:b.dataset.value});
+ }else if(op==='refresh'){
   if(!refreshing){refreshing=true;redraw();send('refresh')}
  }else if(op==='rename'){
   editingId=d.id;
@@ -186,6 +270,8 @@ new ResizeObserver(()=>requestAnimationFrame(measureWindow)).observe(surface);
 bridge.addEventListener('message',event=>{
  const data=event.data;
  if(data.cmd==='error'){
+  // Save and rename errors belong to the other windows.
+  if(view==='update')return;
   const target=surface.querySelector('[role=status]');
   if(target)target.textContent=data.message;
   return;
@@ -197,6 +283,20 @@ bridge.addEventListener('message',event=>{
   editing=false;slot=0;draft=null;notice='';editingId=null;
   workspace.hidden=view==='settings';el.hidden=!workspace.hidden;
   window.scrollTo(0,0);
+ }else if(view==='update'){
+  if(data.cmd!=='updateState'){
+   // Polls must not reset focus, selected text or the release notes' scroll position.
+   if(data.cmd==='saved'){
+    snapshot.settings=s=data.settings;
+    paintWorkspace();
+   }
+   return;
+  }
+  const previous=snapshot.updateState.phase;
+  snapshot.updateState=data.updateState;
+  if(previous==='downloading'&&data.updateState.phase===previous)paintProgress(data.updateState);
+  else{redraw();measureWindow()}
+  return;
  }else if(view==='settings'){
   snapshot=data;
   for(const item of el.querySelectorAll('[data-kind]'))item.textContent=kindDescription(item.dataset.kind);
@@ -212,5 +312,9 @@ bridge.addEventListener('message',event=>{
  redraw();
  measureWindow();
 });
-media.addEventListener('change',()=>{if(s?.mode===0){draft=null;redraw()}});
+media.addEventListener('change',()=>{
+ if(s?.mode!==0)return;
+ draft=null;
+ if(view==='update')paintWorkspace();else redraw();
+});
 send('ready');

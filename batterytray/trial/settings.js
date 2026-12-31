@@ -42,7 +42,8 @@ function menu(key,value,choices,name,disabled=false){
  return '<select class="cursor-interaction" data-key="'+key+'" aria-label="'+name+'"'+(disabled?' disabled':'')+'>'+choices.map((t,i)=>'<option value="'+i+'"'+(i===value?' selected':'')+'>'+t+'</option>').join('')+'</select>';
 }
 const channel=()=>snapshot.version?escapeText(snapshot.version):'试用版';
-const brand=(n=25)=>'<div class="brand"><img alt="" draggable="false" width="'+n+'" height="'+n+'" src="'+appIcon+'">BatteryTray <small>'+channel()+'</small></div>';
+const brand=(label='')=>'<div class="brand"><img alt="" draggable="false" width="25" height="25" src="'+appIcon+'">BatteryTray'+
+ (label?'<small>'+label+'</small>':'')+'</div>';
 const row=(title,control,desc='',glyph='')=>'<label class="row"><span class="lead">'+(glyph?svg(glyph,17):'')+'<span>'+title+(desc?'<span class="sub">'+desc+'</span>':'')+'</span></span>'+control+'</label>';
 const block=body=>'<div class="block">'+body+'</div>';
 const heading=(name,body,other='',glyph='')=>'<section><div class="grouphead"><h3>'+(glyph?svg(glyph,16):'')+name+'</h3>'+other+'</div>'+body+'</section>';
@@ -232,7 +233,7 @@ function traySettings(){
 }
 function render(restoreKey){
  const nav='<nav class="bt-nav" aria-label="设置分组">'+sections.map(([name,g],i)=>button('tab',i,svg(g,15)+name,'',tab===i)).join('')+'</nav>';
- const head='<header class="topline">'+brand()+nav+button('cancel',0,svg('close',15),'dismiss',undefined,'关闭设置')+'</header>';
+ const head='<header class="topline">'+brand(channel())+nav+button('cancel',0,svg('close',15),'dismiss',undefined,'关闭设置')+'</header>';
  const right=tab===3?'':tab===0?modeSwitch(s):'<span class="pagesub">'+['',s.on.filter(Boolean).length+' 类设备已启用',s.low?'电量 ≤ '+s.threshold+'% 时提醒':'通知已关闭'][tab]+'</span>';
  const title='<header class="heading"><h2>'+sections[tab][0]+'</h2>'+right+'</header>';
  const footer='<footer class="bt-actions">'+button('diagnose',0,svg('pulse',16)+'诊断','diagnose')+'<span class="bt-notice" role="status">'+escapeText(notice)+'</span>'+button('cancel',0,'取消','bt-action')+button('save',0,'保存','bt-action main-action')+'</footer>';
@@ -337,6 +338,8 @@ el.addEventListener('keydown',e=>{
  }
 });
 Object.assign(glyphs,{
+ download:'<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
+ external:'<path d="M13 4h7v7M20 4 9 15M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4"/>',
  edit:'<path d="m15 5 4 4M4 20l4.5-1L21 6.5 17.5 3 5 15.5Z"/>',
  gear:'<path d="m10 2-.7 2.7-2 .98-2.7-.85-2 3.5 2 1.96v3.42l-2 1.96 2 3.5 2.7-.85 2 .98L10 22h4l.7-2.7 2-.98 2.7.85 2-3.5-2-1.96v-3.42l2-1.96-2-3.5-2.7.85-2-.98L14 2Z"/><circle cx="12" cy="12" r="3.6"/>',
  bolt:'<path d="M14 2 4 14h7l-1 8 10-13h-7Z" fill="currentColor" stroke-width="1.3"/>',

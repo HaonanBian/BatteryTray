@@ -181,6 +181,9 @@ class DesktopWindow:
         self._closing = False
         self.host = None
         self._open_id = 0
+        self._update_open_id = 0
+        self._update_state = None
+        self._release = None
 
     def _tk_root(self):
         if self._root is None:
@@ -209,7 +212,12 @@ class DesktopWindow:
 
     def after(self, delay, callback):
         # TrayApp schedules shutdown here after an interactive update.
-        return self._tk_root().after(delay, callback)
+        if self._root is not None:
+            return self._root.after(delay, callback)
+        timer = threading.Timer(delay / 1000, self.post, args=(callback,))
+        timer.daemon = True
+        timer.start()
+        return timer
 
     def destroy(self):
         self._closing = True
@@ -222,8 +230,9 @@ class DesktopWindow:
         base = (Path(sys._MEIPASS) / "trial" if getattr(sys, "frozen", False)
                 else Path(__file__).resolve().parents[2] / "build/trial/host")
         profile = Path(os.environ.get("LOCALAPPDATA") or config_dir().parent) / config_dir().name
+        title = self.app.title if self.app.isolated else "BatteryTray"
         self.host = subprocess.Popen(
-            [str(base / "BatteryTray.UI.exe"), str(profile / "WebView2"), self.app.title],
+            [str(base / "BatteryTray.UI.exe"), str(profile / "WebView2"), title],
             cwd=base, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             text=True, encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW,
         )
@@ -300,7 +309,7 @@ class DesktopWindow:
     def publish(self, cmd="snapshot"):
         if self._closing or self.app._stop.is_set():
             return
-        if cmd in ("home", "settings", "panel"):
+        if cmd in ("home", "settings", "panel", "update"):
             self._open_id += 1
             if self.host is None:
                 try:
@@ -312,7 +321,11 @@ class DesktopWindow:
         elif self.host is None:
             return
         cfg = self.app.config
-        self.send(cmd, openId=self._open_id, settings=cfg.controls(),
+        extra = {}
+        if cmd == "update":
+            self._update_open_id = self._open_id
+            extra["updateState"] = self._update_state
+        self.send(cmd, openId=self._open_id, settings=cfg.controls(), **extra,
                   version=None if self.app.isolated else __version__,
                   updateAvailable=self.update_available,
                   devices=[device_row(d) for d in self.app.visible()],
@@ -333,10 +346,104 @@ class DesktopWindow:
         self.publish()
 
     def open_update_check(self):
-        if not self.app.isolated and not self._focus_dialog():
-            from ..window import show_update_dialog
+        if self.app.isolated or self._closing or self.app._stop.is_set():
+            return
+        if self._update_state is not None:
+            self.publish("update")  # Focus the existing view, including a running download.
+        else:
+            self._check_update()
 
-            self.dialog = show_update_dialog(self._tk_root())
+    def _set_update_state(self, phase, **details):
+        self._update_state = dict(phase=phase, **details)
+        self.send("updateState", updateState=self._update_state)
+
+    def _check_update(self):
+        self._release = None
+        request = dict(phase="checking")
+        opening = self._update_state is None
+        self._update_state = request
+        if opening:
+            self.publish("update")
+        else:
+            self.send("updateState", updateState=request)
+        if self.host is None:
+            return
+
+        def found(release):
+            # The user may already have closed and reopened the window.
+            if self._update_state is not request:
+                return
+            self._release = release
+            self.app.note_update_found(release)
+            if release is None:
+                self._set_update_state("current")
+            else:
+                self._show_release("available")
+
+        def failed(reason):
+            if self._update_state is request:
+                self._set_update_state("checkFailed", reason=reason)
+
+        self.app.check_update_async(on_result=found, on_error=failed)
+
+    def _show_release(self, phase, reason=""):
+        from ..release_notes import clean_notes
+
+        release = self._release
+        self._set_update_state(phase, version=release.version.lstrip("vV"),
+                               size=release.size_text, notes=clean_notes(release.notes),
+                               automatic=bool(release.program_url), setup=bool(release.setup_url),
+                               reason=reason)
+
+    def _update_action(self, action):
+        if self.app.isolated or not self._update_state:
+            return
+        phase = self._update_state["phase"]
+        if phase in ("checking", "downloading", "retrying", "done"):
+            return
+        release = self._release
+        if action == "check":
+            self._check_update()
+        elif release is None:
+            return
+        elif action == "skip":
+            self.app.skip_update_version(release.version)
+            self._update_state = self._release = None
+            self.send("dismissUpdate")
+        elif action in ("notes", "setup"):
+            # Only the parent knows the URLs. The page can select a link, never supply one.
+            import webbrowser
+
+            url = release.setup_url if action == "setup" else release.url
+            try:
+                if url.startswith("https://") and webbrowser.open(url):
+                    return
+            except (webbrowser.Error, OSError):
+                logging.exception("Could not open release link")
+            self._show_release(phase, "无法打开浏览器，请检查默认浏览器设置。")
+        elif action == "install" and release.program_url:
+            self._download_update(release)
+
+    def _download_update(self, release):
+        version = release.version.lstrip("vV")
+
+        def progress(read, total):
+            percent = min(100, read * 100 // total) if total else None
+            received = update.size_text(read)
+            if (self._update_state.get("percent") == percent
+                    and self._update_state.get("received") == received):
+                return
+            self._set_update_state("downloading", version=version, percent=percent,
+                                   received=received, size=update.size_text(total))
+
+        def retry(attempt, reason):
+            self._set_update_state("retrying", version=version, attempt=attempt, reason=reason)
+
+        self._set_update_state("downloading", version=version, percent=None)
+        self.app.download_update_async(
+            release, on_progress=progress, on_retry=retry,
+            on_done=lambda: self._set_update_state("done", version=version),
+            on_error=lambda reason: self._show_release("installFailed", reason))
 
     def diagnose(self):
         from ..diagnosticdialog import DiagnosticDialog
@@ -381,6 +488,13 @@ class DesktopWindow:
                 self.diagnose()
             elif op == "update":
                 self.open_update_check()
+            elif op == "updateAction":
+                self._update_action(event.get("action"))
+            elif op == "updateClosed" and event.get("openId") == self._update_open_id:
+                # A hidden download continues even if the idle host is retired.
+                if self._update_state and self._update_state["phase"] not in (
+                        "downloading", "retrying", "done"):
+                    self._update_state = self._release = None
             elif op in ("rename", "mouse"):
                 device = next((d for d in self.app.visible()
                                if TrayApp._icon_name(d) == event.get("id")), None)

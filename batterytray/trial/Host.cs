@@ -25,6 +25,8 @@ internal sealed class Desktop : ApplicationContext
     private readonly string document = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui.html"));
     private CoreWebView2Environment environment;
     private MessageData latest;
+    private object updateState;
+    private int updateOpenId;
     private bool exiting;
     public string Title { get; private set; }
 
@@ -92,11 +94,31 @@ internal sealed class Desktop : ApplicationContext
                 foreach (var form in windows.Values) if (form.Visible) form.Send(line);
                 return;
             }
+            // An update can finish before the WebView is ready. Keep its state
+            // separate so a device poll cannot replace it or reset other views.
+            if (cmd == "updateState" || cmd == "dismissUpdate")
+            {
+                Surface update;
+                if (!windows.TryGetValue("update", out update) || !update.Wanted) return;
+                if (cmd == "dismissUpdate") update.Dismiss();
+                else
+                {
+                    updateState = data["updateState"];
+                    update.Send(line);
+                }
+                return;
+            }
             latest = data;
             if (cmd == "saved" && windows.ContainsKey("settings")) windows["settings"].Dismiss();
-            if (cmd == "home" || cmd == "settings" || cmd == "panel")
+            if (cmd == "home" || cmd == "settings" || cmd == "panel" || cmd == "update")
             {
                 if (data.ContainsKey("openId")) openId = Convert.ToInt32(data["openId"]);
+                if (cmd == "update")
+                {
+                    updateOpenId = openId;
+                    updateState = data["updateState"];
+                    data.Remove("updateState");
+                }
                 Open(cmd, 0);
             }
             else
@@ -120,7 +142,7 @@ internal sealed class Desktop : ApplicationContext
             form.FormClosed += (s, e) => {
                 if (exiting) return;
                 windows.Remove(key);
-                OnDismissed();
+                OnDismissed(key);
             };
             form.Initialize(environment, document);
         }
@@ -133,9 +155,15 @@ internal sealed class Desktop : ApplicationContext
         form.Request(tab);
     }
 
-    public void OnDismissed()
+    public void OnDismissed(string key)
     {
         if (exiting) return;
+        if (key == "update")
+        {
+            updateState = null;
+            try { output.WriteLine(json.Serialize(new { op = "updateClosed", openId = updateOpenId })); }
+            catch (IOException) { Quit(); return; }
+        }
         // A window awaiting its first WebView layout is wanted but not visible.
         foreach (var window in windows.Values) if (window.Wanted) return;
         idle.Start();
@@ -147,6 +175,7 @@ internal sealed class Desktop : ApplicationContext
         state["cmd"] = "open";
         state["view"] = key;
         state["tab"] = tab;
+        if (key == "update") state["updateState"] = updateState;
         return json.Serialize(state);
     }
 
@@ -164,6 +193,10 @@ internal sealed class Desktop : ApplicationContext
             case "home": Open("home", 0); break;
             case "settings": Open("settings", 0); break;
             case "devices": Open("settings", 1); break;
+            case "updateAction":
+                if (form.Wanted && windows.ContainsKey("update") && windows["update"] == form)
+                    output.WriteLine(line);
+                break;
             case "save": case "rename": case "refresh": case "mouse": case "diagnose": case "update":
                 output.WriteLine(line);
                 break;
@@ -209,7 +242,8 @@ internal sealed class Surface : Form
     {
         this.app = app;
         this.key = key;
-        Text = app.Title + " · " + (key == "home" ? "我的设备" : key == "settings" ? "设置" : "电量");
+        Text = app.Title + " · " + (key == "home" ? "我的设备" : key == "settings" ? "设置" :
+                                    key == "update" ? "检查更新" : "电量");
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -263,7 +297,7 @@ internal sealed class Surface : Form
 
     int PreferredWidth()
     {
-        return Physical(key == "panel" ? 386 : key == "home" ? 438 : 740);
+        return Physical(key == "panel" ? 386 : key == "settings" ? 740 : 438);
     }
 
     public async void Initialize(CoreWebView2Environment env, string document)
@@ -377,6 +411,6 @@ internal sealed class Surface : Form
         if (!Wanted) return;
         Wanted = false;
         Hide();
-        app.OnDismissed();
+        app.OnDismissed(key);
     }
 }

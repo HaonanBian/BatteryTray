@@ -1,6 +1,6 @@
 # BatteryTray
 
-[中文说明](README.md) · [Download 3.0.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.1) · [Classic 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [Report a device issue](https://github.com/HaonanBian/BatteryTray/issues)
+[中文说明](README.md) · [Download 3.0.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.2) · [Classic 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [Report a device issue](https://github.com/HaonanBian/BatteryTray/issues)
 
 Click a Windows tray icon to check your wireless mouse, keyboard, Bluetooth headset and controller batteries. BatteryTray estimates time left and time to full from each device’s history. It alerts you at 20% by default.
 
@@ -8,11 +8,13 @@ Click a Windows tray icon to check your wireless mouse, keyboard, Bluetooth head
 
 ## Get started
 
-**[3.0.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.1) is available for Windows x64.** To upgrade from 2.x or 3.0.0-beta.1, right-click the tray icon and choose **检查更新** (Check for updates). Your device names, preferences and battery history carry over.
+**[3.0.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.2) is available for Windows x64.** To upgrade from 2.x, 3.0.0-beta.1 or 3.0.1, right-click the tray icon and choose **检查更新** (Check for updates). Your device names, preferences and battery history carry over.
+
+The update window follows the main window’s theme and light or dark mode. You can keep a download running in the background and check its progress from the tray. The version number now appears in Settings and no longer appears in the main window title.
 
 About 10 seconds after the last window closes, BatteryTray releases its WebView2 processes. Battery polling and low battery alerts continue. Reopening a window loads the interface again.
 
-1. Choose the [installer](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.1/BatteryTray-Setup-3.0.1.exe), [standalone EXE](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.1/BatteryTray-3.0.1.exe) or [portable ZIP](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.1/BatteryTray-3.0.1-portable.zip).
+1. Choose the [installer](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.2/BatteryTray-Setup-3.0.2.exe), [standalone EXE](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.2/BatteryTray-3.0.2.exe) or [portable ZIP](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.2/BatteryTray-3.0.2-portable.zip).
 2. Click the battery icon near the clock. The first row has shortcuts to the main window and settings. Expand the tray if the icon is hidden.
 3. Choose a theme under **设置 → 外观**. Switch between a numeric battery and two ring styles. The new interface uses Microsoft Edge WebView2 and falls back to the classic window if the runtime cannot start.
 

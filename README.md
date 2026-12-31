@@ -1,6 +1,6 @@
 # BatteryTray
 
-[English](README.en.md) · [下载 3.0.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.1) · [经典版 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [支持的设备](#支持的设备) · [报告问题](https://github.com/HaonanBian/BatteryTray/issues)
+[English](README.en.md) · [下载 3.0.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.2) · [经典版 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [支持的设备](#支持的设备) · [报告问题](https://github.com/HaonanBian/BatteryTray/issues)
 
 在 Windows 任务栏点一下，就能看到无线鼠标、键盘、蓝牙耳机和手柄的电量。BatteryTray 会根据每台设备的使用记录估算还能用多久、充电还需多久，默认在电量降至 20% 时提醒你。
 
@@ -8,15 +8,17 @@
 
 ## 下载与更新
 
-**[3.0.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.1)** 面向 Windows x64。使用 2.x 或 3.0.0-beta.1 的用户可以右键托盘图标，选择「检查更新」。如需保留经典界面，可下载 [2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2)。
+**[3.0.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.0.2)** 面向 Windows x64。使用 2.x、3.0.0-beta.1 或 3.0.1 的用户可以右键托盘图标，选择「检查更新」。如需保留经典界面，可下载 [2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2)。
+
+「检查更新」窗口跟随主窗口的主题和明暗模式。下载时可选择「在后台继续」，再从托盘菜单查看进度。主窗口标题不再显示版本号，当前版本可在设置中查看。
 
 收起最后一个窗口约 10 秒后，BatteryTray 会释放 WebView2 界面进程。电量轮询和低电量提醒继续运行，下次打开窗口时会重新加载界面。
 
 | 使用方式 | 下载 | 适用场景 |
 | --- | --- | --- |
-| 安装版 | [BatteryTray-Setup-3.0.1.exe](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.1/BatteryTray-Setup-3.0.1.exe) | 首次安装，带开始菜单快捷方式和卸载程序 |
-| 单文件版 | [BatteryTray-3.0.1.exe](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.1/BatteryTray-3.0.1.exe) | 双击运行，也是旧版在线更新使用的文件 |
-| 便携版 | [BatteryTray-3.0.1-portable.zip](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.1/BatteryTray-3.0.1-portable.zip) | 解压后运行 BatteryTray.exe，附说明和诊断脚本 |
+| 安装版 | [BatteryTray-Setup-3.0.2.exe](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.2/BatteryTray-Setup-3.0.2.exe) | 首次安装，带开始菜单快捷方式和卸载程序 |
+| 单文件版 | [BatteryTray-3.0.2.exe](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.2/BatteryTray-3.0.2.exe) | 双击运行，也是旧版在线更新使用的文件 |
+| 便携版 | [BatteryTray-3.0.2-portable.zip](https://github.com/HaonanBian/BatteryTray/releases/download/v3.0.2/BatteryTray-3.0.2-portable.zip) | 解压后运行 BatteryTray.exe，附说明和诊断脚本 |
 
 新版沿用原有的设备昵称、提醒设置和续航记录。新界面使用 Microsoft Edge WebView2 运行时，无法启动时会切回经典界面。需要回退时，先退出托盘程序，再用 [2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) 的对应安装包或单文件程序替换。
 

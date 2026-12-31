@@ -23,6 +23,8 @@ from batterytray.trial.settings import DesktopConfig
     ("v3.0.1", "3.0.0-beta.1", True),
     ("v3.0.1", "2.3.2", True),
     ("v3.0.1", "3.0.1", False),
+    ("v3.0.2", "3.0.1", True),
+    ("v3.0.2", "3.0.2", False),
 ])
 def test_beta_update_order(latest, current, expected):
     assert update.is_newer(latest, current) is expected
@@ -143,6 +145,9 @@ def test_only_the_updatable_app_sends_its_version(tray_window, isolated):
     tray_window.show()
     message = json.loads(tray_window.host.stdin.write.call_args.args[0])
     assert message["version"] == (None if isolated else __version__)
+    title = desktop.subprocess.Popen.call_args.args[0][-1]
+    if not isolated:
+        assert title == "BatteryTray"
     tray_window.stop_host()
 
 
@@ -189,19 +194,15 @@ def test_native_dialogs_share_root_and_keep_original_mouse_identity(tray_window,
     tk = Mock(return_value=root)
     monkeypatch.setattr("tkinter.Tk", tk)
     monkeypatch.setattr(classic, "pick_font_family", lambda root: "test")
-    update_dialog, diagnostic, mouse = Mock(), Mock(), Mock()
-    monkeypatch.setattr(classic, "show_update_dialog", update_dialog)
+    diagnostic, mouse = Mock(), Mock()
     monkeypatch.setattr(diagnosticdialog, "DiagnosticDialog", diagnostic)
     monkeypatch.setattr(mousesettingsdialog, "MouseSettingsDialog", mouse)
     window = tray_window
-    window.open_update_check()
-    update_dialog.assert_called_once_with(root)
+    window.diagnose()
+    diagnostic.assert_called_once_with(root, "test", window.dpi)
     assert root.app is window.app
     root.set_update_available(True)
     assert window.update_available and window.host is None
-    update_dialog.return_value.winfo_exists.return_value = False
-    window.diagnose()
-    diagnostic.assert_called_once_with(root, "test", window.dpi)
     diagnostic.return_value.winfo_exists.return_value = False
     device = Device("Mouse", 79, kind="mouse", product_id=123, original_name="Original")
     window.app.devices = [device]
@@ -212,6 +213,135 @@ def test_native_dialogs_share_root_and_keep_original_mouse_identity(tray_window,
     window._disconnected(window.host)
     assert window.app.fallback
     root.destroy.assert_called_once_with()
+
+
+@pytest.fixture
+def update_window(tray_window):
+    tray_window.app.check_update_async = Mock()
+    tray_window.app.download_update_async = Mock()
+    tray_window.app._check_update()
+    tray_window._drain()
+    return tray_window
+
+
+def latest_packet(window):
+    return json.loads(window.host.stdin.write.call_args.args[0])
+
+
+def update_action(window, action):
+    window._dispatch(window.host, dict(op="updateAction", action=action))
+
+
+def test_update_from_tray_and_home_shares_one_webview_without_tk(update_window):
+    window = update_window
+    host = window.host
+    first = latest_packet(window)
+    assert first["cmd"] == "update" and first["updateState"] == {"phase": "checking"}
+    assert window._root is None and window.dialog is None
+    window.show()
+    window._dispatch(host, {"op": "update"})
+    window.app.check_update_async.assert_called_once()
+    assert window.host is host
+    window._dispatch(host, dict(op="updateClosed", openId=first["openId"]))
+    window.app.check_update_async.call_args.kwargs["on_result"](None)
+    assert latest_packet(window)["updateState"]["phase"] == "current"
+    assert not window.update_available and window._root is None
+    update_action(window, "check")
+    assert latest_packet(window)["updateState"]["phase"] == "checking"
+    window.app.check_update_async.call_args.kwargs["on_error"]("连接超时")
+    assert latest_packet(window)["updateState"] == dict(phase="checkFailed", reason="连接超时")
+    update_action(window, "check")
+    assert window.app.check_update_async.call_count == 3
+
+
+def test_closed_update_drops_late_results_and_errors(update_window):
+    window = update_window
+    first = latest_packet(window)
+    callbacks = window.app.check_update_async.call_args.kwargs
+    window._dispatch(window.host, dict(op="updateClosed", openId=first["openId"]))
+    window.open_update_check()
+    callbacks["on_error"]("迟到的检查结果")
+    callbacks["on_result"](update.Release("v4", "https://example.test"))
+    assert latest_packet(window)["updateState"]["phase"] == "checking"
+    assert not window.update_available
+    assert window.app.check_update_async.call_count == 2
+
+
+def test_preview_cannot_open_or_act_on_updates(tray_window):
+    tray_window.app.isolated = True
+    tray_window.app.check_update_async = Mock()
+    tray_window.open_update_check()
+    assert tray_window.host is None
+    tray_window.show()
+    tray_window._dispatch(tray_window.host, {"op": "update"})
+    update_action(tray_window, "check")
+    tray_window.app.check_update_async.assert_not_called()
+
+
+def test_update_release_links_and_skip_stay_in_parent(update_window, monkeypatch):
+    window = update_window
+    link = Mock(return_value=True)
+    monkeypatch.setattr("webbrowser.open", link)
+    release = update.Release("v3.0.3", "https://example.test/release",
+                             notes="## 改进\n- **窗口**\n- [下载](https://example.test)",
+                             setup_url="https://example.test/setup", asset_url="https://example.test/a.zip")
+    window.app.check_update_async.call_args.kwargs["on_result"](release)
+    state = latest_packet(window)["updateState"]
+    assert state["notes"] == "改进\n· 窗口\n· 下载"
+    assert state["setup"] and not state["automatic"] and window.update_available
+    assert "https" not in str(state)
+    update_action(window, "install")
+    window.app.download_update_async.assert_not_called()
+    window._dispatch(window.host, dict(op="updateAction", action="notes", url="unused"))
+    link.assert_called_once_with(release.url)
+    update_action(window, "setup")
+    link.assert_called_with(release.setup_url)
+    link.return_value = False
+    update_action(window, "notes")
+    assert "浏览器" in latest_packet(window)["updateState"]["reason"]
+    update_action(window, "skip")
+    assert not window.update_available and DesktopConfig.load().skipped_version == "3.0.3"
+    assert latest_packet(window)["cmd"] == "dismissUpdate"
+
+
+def test_update_progress_retry_reopen_and_restart(update_window):
+    window = update_window
+    first = latest_packet(window)
+    release = update.Release("v3.0.3", "https://example.test", asset_size=2097152,
+                             program_url="https://example.test/program.exe")
+    window.app.check_update_async.call_args.kwargs["on_result"](release)
+    state = latest_packet(window)["updateState"]
+    assert state["automatic"] and not state["setup"] and state["size"] == "2.0 MB"
+    update_action(window, "install")
+    download = window.app.download_update_async
+    assert download.call_args.args == (release,)
+    callbacks = download.call_args.kwargs
+    for action in ("install", "check", "skip"):
+        update_action(window, action)
+    download.assert_called_once()
+    window.app.check_update_async.assert_called_once()
+    callbacks["on_progress"](256, 0)
+    assert latest_packet(window)["updateState"]["percent"] is None
+    callbacks["on_retry"](1, "连接断开")
+    assert latest_packet(window)["updateState"]["phase"] == "retrying"
+    host = window.host
+    for op in ("updateClosed", "idle"):
+        window._dispatch(host, dict(op=op, openId=first["openId"]))
+    callbacks["on_progress"](30, 60)
+    assert window.host is None
+    window.open_update_check()
+    assert window.host is not host
+    assert latest_packet(window)["updateState"]["percent"] == 50
+    callbacks["on_error"]("文件写入失败")
+    failure = latest_packet(window)["updateState"]
+    assert failure["phase"] == "installFailed" and failure["reason"] == "文件写入失败"
+    update_action(window, "install")
+    assert download.call_count == 2
+    download.call_args.kwargs["on_done"]()
+    assert latest_packet(window)["updateState"]["phase"] == "done"
+    window.app._schedule_stop(1.5)
+    desktop.threading.Timer.assert_called_once_with(1.5, window.post, args=(window.app._quit,))
+    assert window._root is None
 
 
 def test_tray_only_never_starts_webview_for_polls_or_updates(tray_window):
