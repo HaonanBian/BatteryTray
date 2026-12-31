@@ -296,7 +296,10 @@ function activateButton(b){
  if(op==='style'){selectIconStyle(x);return}
  draft=null;notice='';
  let focus=b.dataset;
- if(op==='tab')tab=x;
+ if(op==='tab'){
+  tab=x;
+  el.querySelector('.pagebody').scrollTop=0;
+ }
  if(op==='theme'){s.theme=x;s.custom=false;editing=false}
  if(op==='mode')s.mode=x;
  if(op==='custom'){

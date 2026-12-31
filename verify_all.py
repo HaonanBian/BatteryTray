@@ -6486,6 +6486,72 @@ def test_the_installer_carries_the_version_of_the_app():
             f"{name} says {match.group(1)} but the app is {__version__}"
 
 
+@pytest.mark.parametrize("case", [
+    "known", "changed", "unregistered", "portable", "locked", "missing", "bad_payload",
+])
+def test_updater_only_replaces_known_registered_setup_copies(tmp_path, monkeypatch, case):
+    """An optional size saving must never prevent startup or damage another EXE."""
+    import hashlib
+    import sys
+    from pathlib import Path
+    from installer import legacy, payload
+
+    before = b"old setup"
+    target = tmp_path / "uninstall.exe"
+    target.write_bytes(b"new setup" if case == "changed" else before)
+    original = target.read_bytes()
+    source = tmp_path / "bundle" / "installer" / "uninstall.exe"
+    source.parent.mkdir(parents=True)
+    if case != "missing":
+        source.write_bytes(b"broken" if case == "bad_payload" else b"MZremover")
+    monkeypatch.setattr(legacy, "LEGACY_SETUP", {len(before): hashlib.sha256(before).hexdigest()})
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "BatteryTray.exe"))
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path / "bundle"), raising=False)
+    registered = {"unregistered": None, "portable": tmp_path / "other" / target.name}
+    monkeypatch.setattr(payload, "registered_uninstaller", lambda: registered.get(case, target))
+    if case == "locked":
+        def deny_replace(*args):
+            raise PermissionError
+        monkeypatch.setattr(Path, "replace", deny_replace)
+
+    assert legacy.migrate_uninstaller() is (case == "known")
+    assert target.read_bytes() == (source.read_bytes() if case == "known" else original)
+    assert not legacy.migrate_uninstaller()
+    assert set(tmp_path.iterdir()) == {target, tmp_path / "bundle"}
+
+
+def test_installer_validates_payload_before_stopping_a_running_copy(tmp_path, monkeypatch):
+    from installer import payload
+
+    source = tmp_path / "payload"
+    source.mkdir()
+    (source / "BatteryTray.exe").write_bytes(b"new")
+    folder = tmp_path / "installed"
+    folder.mkdir()
+    old = folder / "BatteryTray.exe"
+    old.write_bytes(b"old")
+    monkeypatch.setattr(payload, "payload_dir", lambda: source)
+    monkeypatch.setattr(payload, "uninstaller_source", lambda: source / "uninstall.exe")
+    monkeypatch.setattr(payload, "stop_running_app", lambda _: pytest.fail("stopped too early"))
+    with pytest.raises(FileNotFoundError, match="uninstall.exe"):
+        payload.install(folder)
+    assert old.read_bytes() == b"old"
+
+
+@pytest.mark.parametrize("flag,quiet", [("/uninstall", False), ("--uninstall", False),
+                                        ("/quiet", True), ("--quiet", True)])
+def test_setup_routes_uninstall_to_the_registered_remover(monkeypatch, flag, quiet):
+    import sys
+    from installer import payload, wizard
+
+    called = []
+    monkeypatch.setattr(sys, "argv", ["BatteryTray.exe", "--setup", flag])
+    monkeypatch.setattr(payload, "run_uninstaller", lambda value: called.append(value) or 7)
+    assert wizard.main() == 7
+    assert called == [quiet]
+
+
 def test_the_excludes_keep_the_runtime_hooks_working():
     """PyInstaller's own runtime hooks run before the app does.
 

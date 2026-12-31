@@ -213,7 +213,9 @@ function redraw(){
   workspace.innerHTML=updateWindow(snapshot.updateState);
   paintProgress(snapshot.updateState);
  }else{
+  const scroll=workspace.querySelector('.roster')?.scrollTop;
   workspace.innerHTML=view==='home'?homeWindow(snapshot.devices,p):quickPanel(snapshot.devices.filter(d=>d.connected));
+  if(scroll&&view==='home')workspace.querySelector('.roster').scrollTop=scroll;
  }
 }
 
@@ -258,8 +260,29 @@ surface.addEventListener('pointerdown',e=>{
  if(e.button===0&&e.target.closest('.topline,.bar-title,.bar-heading')&&!e.target.closest('button,input,select,[data-rail]'))send('move');
 });
 
+function resizeGrips(){
+ root.querySelector('.resize-grips')?.remove();
+ if(view==='panel')return;
+ const grips=document.createElement('div');
+ grips.className='resize-grips';
+ grips.setAttribute('aria-hidden','true');
+ for(const edge of ['n','ne','e','se','s','sw','w','nw']){
+  const grip=document.createElement('i');
+  grip.dataset.edge=edge;
+  grips.append(grip);
+ }
+ grips.addEventListener('pointerdown',e=>{
+  if(e.button!==0||!e.isPrimary||!e.target.dataset.edge)return;
+  e.preventDefault();
+  send('resize',{edge:e.target.dataset.edge});
+ });
+ root.append(grips);
+}
+
 let lastHeight=0;
 function measureWindow(){
+ // A hidden, manually sized window still needs its first size message to show.
+ if(lastHeight&&surface.classList.contains('resized'))return;
  const height=Math.ceil(surface.getBoundingClientRect().height);
  if(!view||!height||height===lastHeight)return;
  lastHeight=height;
@@ -270,6 +293,12 @@ function measureWindow(){
 new ResizeObserver(()=>requestAnimationFrame(measureWindow)).observe(surface);
 bridge.addEventListener('message',event=>{
  const data=event.data;
+ if(data.cmd==='resized'){
+  const scroll=root.scrollTop;
+  surface.classList.add('resized');
+  if(scroll)surface.querySelector(view==='settings'?'.pagebody':'.roster').scrollTop=scroll;
+  return;
+ }
  if(data.cmd==='error'){
   // Save and rename errors belong to the other windows.
   if(view==='update')return;
@@ -280,9 +309,13 @@ bridge.addEventListener('message',event=>{
  if(data.cmd==='open'){
   lastHeight=0;
   view=data.view;
+  surface.classList.toggle('resized',!!data.resized);
+  resizeGrips();
+  for(const body of surface.querySelectorAll('.pagebody,.roster'))body.scrollTop=0;
   tab=data.tab;
   editing=false;slot=0;draft=null;notice='';editingId=null;
   workspace.hidden=view==='settings';el.hidden=!workspace.hidden;
+  root.scrollTop=0;
   window.scrollTo(0,0);
  }else if(view==='update'){
   if(data.cmd!=='updateState'){

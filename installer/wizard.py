@@ -2,20 +2,17 @@
 
 A small window that walks the user through the installation: where to put
 the program, which shortcuts to create and whether to start with Windows.
-The same program is used for the uninstaller, which is what "Apps and
-features" calls.
+Windows calls the independent uninstaller installed beside BatteryTray.
 """
 
 from __future__ import annotations
 
 import ctypes
-import os
 import queue
 import sys
 import threading
 import tkinter as tk
 from tkinter import font as tkfont
-from tkinter import ttk
 
 from . import payload
 
@@ -55,19 +52,19 @@ def set_dpi_aware() -> None:
 class InstallerWindow(tk.Tk):
     """The installation wizard."""
 
-    def __init__(self, uninstall: bool = False):
+    def __init__(self):
         set_dpi_aware()
         super().__init__()
 
-        self.uninstall = uninstall
         self.family = pick_font_family(self)
-        self.title(f"{'卸载' if uninstall else '安装'} {APP_NAME}")
+        self.title(f"安装 {APP_NAME}")
         self.configure(bg=BG)
         self.resizable(False, False)
         self.protocol("WM_DELETE_WINDOW", self._close)
 
         self._worker: threading.Thread | None = None
         self._done = False
+        self._failed = False
         self._queue: queue.Queue = queue.Queue()
         self._log: tk.Text | None = None
 
@@ -90,7 +87,7 @@ class InstallerWindow(tk.Tk):
         tk.Label(header, text=APP_NAME, bg=BG_CARD, fg=ACCENT,
                  font=(self.family, 13, "bold")).pack(
                      anchor="w", padx=pad, pady=(14, 0))
-        subtitle = "卸载程序" if self.uninstall else "版本 " + APP_VERSION
+        subtitle = "版本 " + APP_VERSION
         tk.Label(header, text=subtitle, bg=BG_CARD, fg=FG_MUTED,
                  font=(self.family, 8)).pack(anchor="w", padx=pad,
                                             pady=(2, 14))
@@ -101,10 +98,7 @@ class InstallerWindow(tk.Tk):
         body.pack(fill="both", expand=True, padx=pad, pady=pad)
 
         self._body = body
-        if self.uninstall:
-            self._build_uninstall_body(body)
-        else:
-            self._build_install_body(body)
+        self._build_install_body(body)
 
     def _build_footer(self) -> None:
         """Adds the button row at the bottom of the window."""
@@ -120,7 +114,7 @@ class InstallerWindow(tk.Tk):
         self._cancel_button.pack(side="right", padx=(8, 20), pady=14)
 
         self._install_button = tk.Button(
-            bar, text="卸载" if self.uninstall else "安装",
+            bar, text="安装",
             command=self._start,
             bg=ACCENT, fg="#06210F", activebackground="#00F080",
             activeforeground="#06210F", relief="flat", bd=0,
@@ -138,7 +132,8 @@ class InstallerWindow(tk.Tk):
         row = tk.Frame(body, bg=BG)
         row.pack(fill="x", pady=(8, 0))
 
-        self.path_var = tk.StringVar(value=str(payload.default_install_dir()))
+        folder = payload.installed_location() or payload.default_install_dir()
+        self.path_var = tk.StringVar(value=str(folder))
         self.path_entry = tk.Entry(row, textvariable=self.path_var,
                                    bg=BG_FIELD, fg=FG, insertbackground=ACCENT,
                                    relief="flat", bd=0, highlightthickness=1,
@@ -178,31 +173,6 @@ class InstallerWindow(tk.Tk):
                        selectcolor=BG_FIELD, highlightthickness=0, bd=0,
                        font=(f, 9), anchor="w").pack(fill="x", pady=3)
 
-    def _build_uninstall_body(self, body: tk.Frame) -> None:
-        f = self.family
-        location = payload.installed_location()
-
-        tk.Label(body,
-                 text=f"将移除 {APP_NAME} 的程序文件和快捷方式。",
-                 bg=BG, fg=FG, font=(f, 9)).pack(anchor="w")
-        if location:
-            tk.Label(body, text=f"安装位置：{location}",
-                     bg=BG, fg=FG_MUTED, font=(f, 8),
-                     wraplength=400, justify="left").pack(anchor="w", pady=(8, 0))
-
-        tk.Frame(body, bg="#232428", height=1).pack(fill="x", pady=16)
-
-        self.settings_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(body, text="同时删除设置文件（恢复默认设置）",
-                       variable=self.settings_var, bg=BG, fg=FG,
-                       activebackground=BG, activeforeground=FG,
-                       selectcolor=BG_FIELD, highlightthickness=0, bd=0,
-                       font=(f, 9), anchor="w").pack(fill="x")
-
-        self.folder_var = tk.StringVar()
-        if location:
-            self.folder_var.set(str(location))
-
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
@@ -231,19 +201,16 @@ class InstallerWindow(tk.Tk):
 
     def _start(self) -> None:
         """Runs the installation in the background."""
+        folder = self.path_var.get().strip()
+        if not folder:
+            from tkinter import messagebox
+            messagebox.showerror("安装位置", "请选择安装目录。", parent=self)
+            return
         self._set_buttons_enabled(False)
-
-        if self.uninstall:
-            folder = self.folder_var.get() or str(payload.default_install_dir())
-            remove_settings = self.settings_var.get()
-            self._run(lambda progress: payload.uninstall(
-                payload.Path(folder), remove_settings, progress))
-        else:
-            folder = self.path_var.get().strip()
-            desktop = self.desktop_var.get()
-            autostart = self.autostart_var.get()
-            self._run(lambda progress: payload.install(
-                payload.Path(folder), desktop, autostart, progress))
+        desktop = self.desktop_var.get()
+        autostart = self.autostart_var.get()
+        self._run(lambda progress: payload.install(
+            payload.Path(folder), desktop, autostart, progress))
 
     def _run(self, work) -> None:
         """Runs the work in a thread and shows the result."""
@@ -255,6 +222,7 @@ class InstallerWindow(tk.Tk):
             try:
                 work(self._post_log)
             except Exception as exc:  # noqa: BLE001 - shown to the user
+                self._failed = True
                 self._post_log(f"出错了：{exc}")
             self._post_finished()
 
@@ -309,12 +277,10 @@ class InstallerWindow(tk.Tk):
         """Switches to the finished state; runs on the main thread."""
         self._done = True
         self._set_buttons_enabled(True)
-        self._install_button.configure(text="完成", state="normal")
+        self._install_button.configure(text="关闭" if self._failed else "完成", state="normal")
         self._install_button.configure(command=self._close)
 
-        if self.uninstall:
-            self._append_log("卸载完成。")
-        else:
+        if not self._failed:
             self._append_log("安装完成，可以在开始菜单里启动。")
 
     def _set_buttons_enabled(self, enabled: bool) -> None:
@@ -346,29 +312,24 @@ def _set_state_recursive(widget, state: str) -> None:
 
 def main() -> int:
     """Entry point of the installer."""
-    # The uninstaller is the same program with a different flag. The
-    # installed copy is called uninstall.exe, so the file name works as a
-    # fallback when Windows starts it without arguments.
-    program = os.path.basename(sys.argv[0]).lower() if sys.argv else ""
-    uninstall = ("--uninstall" in sys.argv or "/uninstall" in sys.argv
-                 or program == "uninstall.exe")
-    quiet = "--quiet" in sys.argv or "/quiet" in sys.argv
-    silent = "--silent" in sys.argv or "/silent" in sys.argv
+    args = {arg.lower() for arg in sys.argv[1:]}
+    quiet = bool(args & {"--quiet", "/quiet"})
+    # Preserve legacy Setup /quiet and the Windows QuietUninstallString.
+    if quiet or args & {"--uninstall", "/uninstall"}:
+        return payload.run_uninstaller(quiet)
 
-    if quiet:
-        folder = payload.installed_location() or payload.default_install_dir()
-        payload.uninstall(folder, False)
-        return 0
-
-    if silent:
+    if args & {"--silent", "/silent"}:
         # Installs without showing anything; used for testing and for
         # deploying the app on a fleet of machines. An existing install is
         # upgraded in place so the shortcuts keep pointing at it.
         folder = payload.installed_location() or payload.default_install_dir()
-        payload.install(folder, desktop_shortcut=True, autostart=True)
+        try:
+            payload.install(folder, desktop_shortcut=True, autostart=True)
+        except (OSError, ValueError):
+            return 1
         return 0
 
-    window = InstallerWindow(uninstall=uninstall)
+    window = InstallerWindow()
     window.mainloop()
     return 0
 

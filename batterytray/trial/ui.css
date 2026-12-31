@@ -242,7 +242,7 @@ input[type=text] {user-select:text}
 #batterytray .workspace :is(h2,h3,strong,b){font-weight:600}
 #batterytray .workspace .device-home{padding:14px 18px 12px;align-self:center}
 #batterytray .workspace .bar-title,#batterytray .workspace .bar-heading,#batterytray .workspace .window-end{display:flex;align-items:center;justify-content:space-between;gap:8px}
-#batterytray .workspace .bar-title{margin:0 -6px 0 -4px}
+#batterytray .workspace .bar-title{margin:0 -3px 0 -4px}
 #batterytray .workspace .bar-title .brand{font-size:14px;gap:5px;letter-spacing:-.2px}
 #batterytray .workspace .tools{display:flex;align-items:center;gap:4px}
 #batterytray .workspace .tool{border-radius:9px;min-width:31px;min-height:31px;color:var(--sub)}
@@ -497,11 +497,58 @@ input[type=text] {user-select:text}
 #batterytray .workspace .home-row .model {max-width:100%}
 #batterytray .workspace .metadata .estimate {white-space:normal}
 #batterytray .workspace .empty-list {text-align:center}
-@container bt (max-width:685px){
-  #batterytray .bt-surface .topline .dismiss {position:absolute;right:12px;top:12px}
+@container bt (max-width:550px){
+  #batterytray .bt-surface .topline .dismiss {position:absolute;right:14px;top:14px}
 }
 @container bt (max-width:380px){
   #batterytray .bt-surface .device-grid {grid-template-columns:1fr}
   #batterytray .workspace .home-row .tools {gap:1px}
   #batterytray .workspace .home-row {gap:7px}
 }
+
+/* On a short screen, scroll the natural-size sheet inside the viewport so
+   the native document scrollbar cannot displace the right resize grip. */
+#batterytray:has(> .resize-grips) {max-height:100vh;overflow:hidden auto}
+#batterytray::-webkit-scrollbar {width:16px}
+#batterytray::-webkit-scrollbar-thumb {
+  background:color-mix(in srgb,CanvasText 40%,transparent);background-clip:padding-box;
+  border:6px solid transparent;border-left-width:2px;border-radius:10px
+}
+
+/* Keep the initial content measurement independent of the viewport. Once the
+   user sizes a window, only its content scrolls between the title and actions. */
+#batterytray .bt-surface:not(.resized) .device-home {min-height:220px}
+#batterytray .bt-surface:not(.resized) .update-window {min-height:240px}
+#batterytray .bt-surface.resized {max-width:none}
+#batterytray .resized :is(.window,.device-home).sheet {
+  height:100vh;display:flex;flex-direction:column;overflow:hidden
+}
+#batterytray .resized .page {min-height:0}
+#batterytray .resized :is(.topline,.bar-title,.bar-heading,footer,.pagebody>*) {flex:none}
+#batterytray .resized :is(.pagebody,.roster) {
+  min-height:0;overflow:auto;scrollbar-width:thin
+}
+#batterytray .resized .pagebody {
+  margin-inline:8px;padding-inline:clamp(6px,2cqw,15px)
+}
+#batterytray .resized .roster {margin-bottom:auto}
+#batterytray .resized .update-notes {max-height:none;overflow:visible}
+@media (max-height:260px) {
+  #batterytray .resized .bar-heading {margin:6px 0 8px}
+}
+
+/* WebView2 owns pointer input up to the native window edge. Leave the center
+   and the gap between the controls and each grip transparent to input. */
+#batterytray .resize-grips {
+  position:fixed;inset:0;z-index:10;pointer-events:none;
+  display:grid;grid-template:16px 1fr 16px / 16px 1fr 16px
+}
+#batterytray .resize-grips i {pointer-events:auto;touch-action:none}
+#batterytray .resize-grips [data-edge=n]  {grid-area:1/2;height:6px;cursor:n-resize}
+#batterytray .resize-grips [data-edge=ne] {grid-area:1/3;cursor:ne-resize}
+#batterytray .resize-grips [data-edge=e]  {grid-area:2/3;width:6px;justify-self:end;cursor:e-resize}
+#batterytray .resize-grips [data-edge=se] {grid-area:3/3;cursor:se-resize}
+#batterytray .resize-grips [data-edge=s]  {grid-area:3/2;height:6px;align-self:end;cursor:s-resize}
+#batterytray .resize-grips [data-edge=sw] {grid-area:3/1;cursor:sw-resize}
+#batterytray .resize-grips [data-edge=w]  {grid-area:2/1;width:6px;cursor:w-resize}
+#batterytray .resize-grips [data-edge=nw] {grid-area:1/1;cursor:nw-resize}

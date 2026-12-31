@@ -1,6 +1,6 @@
 # BatteryTray 功能介绍
 
-> [下载 3.1.0](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.0) · [经典版 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [使用许可](LICENSE) · [English guide](README.en.md) · [返回首页](README.md)
+> [下载 3.1.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.1) · [经典版 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [使用许可](LICENSE) · [English guide](README.en.md) · [返回首页](README.md)
 
 ![托盘图标](assets/batterytray.png)
 
@@ -54,6 +54,8 @@ BatteryTray 在 Windows 系统托盘里显示无线鼠标、键盘、蓝牙耳�
 | 退出 | 关闭程序 |
 
 ### 4. 主窗口：紧凑电量行
+
+拖动窗口的四条边或四个角可以调整大小。「设置」和「检查更新」也支持拉伸。窗口缩小时可滚动查看内容，刷新电量或切换设置页时窗口大小保持不变。托盘弹窗仍按设备数量调整高度。
 
 - 六套配色，可选深色、浅色、跟随系统或自定义颜色
 - 自定义操作按钮使用轻量的 **Liquid Glass** 交互效果，包含分层边缘、悬停高光和按压反馈

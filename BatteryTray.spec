@@ -3,8 +3,10 @@
 
 import sys
 import tkinter
+from PIL import _plugins
 
 sys.path.insert(0, SPECPATH)
+from build_installer import build_uninstaller
 from build_trial import HOST, UI_FILES, compile_host, assemble_page, license_data
 
 # Ensure the legacy dialogs and fallback UI will be collected by PyInstaller.
@@ -17,7 +19,8 @@ a = Analysis(
     ["run.py"],
     pathex=[],
     binaries=[],
-    datas=[(str(HOST / name), "trial") for name in UI_FILES] + license_data(),
+    datas=([(str(HOST / name), "trial") for name in UI_FILES] + license_data()
+           + [(str(build_uninstaller()), "installer")]),
     hiddenimports=[
         "batterytray.app",
         "batterytray.art",
@@ -58,6 +61,8 @@ a = Analysis(
         # Keep it here explicitly - the excludes below prune Pillow
         # plug-ins, and nothing in our own code imports this one.
         "PIL.IcoImagePlugin",
+        "PIL.BmpImagePlugin",
+        "PIL.PngImagePlugin",
     ],
     hookspath=[],
     hooksconfig={},
@@ -121,7 +126,8 @@ a = Analysis(
         "pickle",
         "stringprep",
         "idna",
-    ],
+    ] + ["PIL." + name for name in _plugins
+         if name not in {"BmpImagePlugin", "IcoImagePlugin", "PngImagePlugin"}],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
@@ -132,8 +138,12 @@ a = Analysis(
 # finds, whatever the excludes above say. Dropping them here keeps the
 # plug-ins out of the executable itself.
 _DROPPED = ("pil\\_avif", "pil\\_webp", "pil\\_imagingcms", "pil\\_imagingqt")
+# The Windows build host can have other applications' private UCRT copies
+# on PATH. Use the Windows runtime, never ship DLLs from those applications.
 a.binaries = [entry for entry in a.binaries
-              if not entry[0].lower().startswith(_DROPPED)]
+              if not entry[0].lower().startswith(_DROPPED)
+              and not (entry[0].lower().startswith(("api-ms-win-crt-", "ucrtbase.dll"))
+                       and "\\windowsapps\\" in entry[1].lower())]
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 

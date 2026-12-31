@@ -94,6 +94,9 @@ class DesktopApp(TrayApp):
             folder.mkdir(parents=True, exist_ok=True)
             if not self.isolated:
                 update.remove_helper_folder()
+                if getattr(sys, "frozen", False):
+                    from installer.legacy import migrate_uninstaller
+                    migrate_uninstaller()
             log_name = "trial.log" if self.isolated else "desktop.log"
             logging.basicConfig(filename=folder / log_name, encoding="utf-8",
                                 level=logging.WARNING)

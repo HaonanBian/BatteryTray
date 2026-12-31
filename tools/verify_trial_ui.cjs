@@ -14,7 +14,7 @@ const devices = ['mouse','keyboard','headset','controller'].map((kind,i)=>({
  runtime:['约 1 小时 15 分钟充满','约 50 分钟充满','','约剩 2.5 小时'][i],
  details:[['连接方式','蓝牙'],['状态','已连接']]
 }));
-const state = { settings, devices, taskDark:true, failed:false, refreshed:'09:16:00', tab:0, version:'3.1.0' };
+const state = { settings, devices, taskDark:true, failed:false, refreshed:'09:16:00', tab:0, version:'3.1.1' };
 const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,736,740,780,1024];
 (async()=>{
  const b=await chromium.launch({channel:'msedge',headless:true});
@@ -38,8 +38,8 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   const open=(view,overrides={})=>incoming({...state,cmd:'open',view,...overrides});
   const posted=op=>p.evaluate(op=>window.sent.filter(e=>e.op===op).at(-1),op);
   const button=(key,i=0)=>p.locator('button[data-op="'+key+'"][data-value="'+i+'"]').first();
-  const resize=async width=>{
-   await p.setViewportSize({width,height:920});
+  const resize=async (width,height=920)=>{
+   await p.setViewportSize({width,height});
    await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   };
   const capture=async name=>{
@@ -290,11 +290,54 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
    }
   }
   await resize(386);
+  const longList=Array.from({length:12},(_,i)=>({...devices[i%4],name:'长名称'.repeat(32),id:String(i)}));
   for(const view of ['home','panel']){
    await open(view,{devices:[]});await p.locator('.empty-list').waitFor();
-   await open(view,{devices:Array.from({length:12},(_,i)=>({...devices[i%4],name:'长名称'.repeat(32),id:String(i)}))});
+   await open(view,{devices:longList});
    assert((await posted('size')).height>920);
   }
+  assert.equal(await p.locator('.resize-grips').count(),0);
+  // Exercise hit testing at the actual viewport edges, including rounded corners.
+  const fitsWindow=()=>p.locator('.sheet:visible').evaluate(sheet=>{
+   const frame=sheet.getBoundingClientRect();
+   return Math.abs(frame.width-innerWidth)<=1 && Math.abs(frame.height-innerHeight)<=1 &&
+    [...sheet.querySelectorAll(':scope>header button,footer button')].every(el=>{
+     const r=el.getBoundingClientRect();
+     return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;
+    });
+  });
+  for(const [view,width,height] of [['home',320,220],['settings',360,300],['update',340,240]]){
+   await resize(width,height);
+   await open(view,{devices:longList,updateState:release});
+   for(const edge of ['n','ne','e','se','s','sw','w','nw']){
+    const inset=edge.length===1?3:8;
+    const x=edge.includes('w')?inset:edge.includes('e')?width-inset:width/2;
+    const y=edge.includes('n')?inset:edge.includes('s')?height-inset:height/2;
+    await p.mouse.click(x,y);
+    assert.deepEqual(await posted('resize'),{op:'resize',edge},view+' '+edge);
+   }
+   await incoming({cmd:'resized'});
+   assert(await fitsWindow(),view+' minimum size');
+   if(view==='home'){
+    const rows=p.locator('.roster');
+    await rows.evaluate(e=>e.scrollTop=100);
+    await incoming({...state,cmd:'snapshot',devices:longList});
+    assert.equal(await rows.evaluate(e=>e.scrollTop),100);
+   }else if(view==='settings'){
+    const content=p.locator('.pagebody');
+    assert(await content.evaluate(e=>{e.scrollTop=100;return e.scrollTop>0}));
+    await button('tab',1).click();
+    assert.equal(await content.evaluate(e=>e.scrollTop),0);
+    assert(await fitsWindow(),'settings tab change');
+   }
+   await resize(1200,800);
+   assert(await fitsWindow(),view+' wide window');
+   await open(view,{resized:true,updateState:release});
+   assert(await fitsWindow(),view+' reopen');
+  }
+  await open('panel');
+  assert.equal(await p.locator('.resize-grips').count(),0);
+  console.log('Resize handles, small and wide windows, tab changes and device list scrolling passed.');
   assert.deepEqual(errors,[]);assert(!await posted('fatal'));
   console.log(count,'theme layouts, 80 tab layouts, draft, save, drag, rename, details, offline, shortcuts and empty/long lists passed.');
  } finally {await b.close()}

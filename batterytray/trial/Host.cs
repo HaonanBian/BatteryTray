@@ -175,6 +175,7 @@ internal sealed class Desktop : ApplicationContext
         state["cmd"] = "open";
         state["view"] = key;
         state["tab"] = tab;
+        state["resized"] = windows[key].UserSized;
         if (key == "update") state["updateState"] = updateState;
         return json.Serialize(state);
     }
@@ -189,6 +190,7 @@ internal sealed class Desktop : ApplicationContext
             case "ready": form.Ready(); break;
             case "size": form.Fit(Convert.ToInt32(data["height"])); break;
             case "move": form.DragTitle(); break;
+            case "resize": form.DragEdge(data["edge"] as string); break;
             case "hide": form.Dismiss(); break;
             case "home": Open("home", 0); break;
             case "settings": Open("settings", 0); break;
@@ -231,6 +233,7 @@ internal sealed class Surface : Form
     private Point anchor;
     private int tab;
     public bool Wanted { get; private set; }
+    public bool UserSized { get; private set; }
 
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
@@ -265,7 +268,8 @@ internal sealed class Surface : Form
         else
         {
             ClientSizeChanged += (s, e) => RoundCorners();
-            DpiChanged += (s, e) => RoundCorners();
+            DpiChanged += (s, e) => { SetMinimum(); RoundCorners(); };
+            SetMinimum();
         }
         ClientSize = new Size(PreferredWidth(), 300);
         FormClosing += (s, e) => {
@@ -301,6 +305,15 @@ internal sealed class Surface : Form
     int PreferredWidth()
     {
         return Physical(key == "panel" ? 386 : key == "settings" ? 740 : 438);
+    }
+
+    void SetMinimum()
+    {
+        var area = Screen.FromControl(this).WorkingArea;
+        int width = key == "settings" ? 360 : key == "update" ? 340 : 320;
+        int height = key == "settings" ? 300 : key == "update" ? 240 : 220;
+        MinimumSize = new Size(Math.Min(Physical(width), area.Width - 16),
+                               Math.Min(Physical(height), area.Height - 16));
     }
 
     public async void Initialize(CoreWebView2Environment env, string document)
@@ -369,11 +382,11 @@ internal sealed class Surface : Form
 
     public void Fit(int height)
     {
-        if (!Wanted || !ready) return;
+        if (!Wanted || !ready || (UserSized && Visible)) return;
         var cursor = anchor;
         var area = (key == "panel" || !positioned ? Screen.FromPoint(cursor) : Screen.FromControl(this)).WorkingArea;
-        int width = Math.Min(PreferredWidth(), area.Width - 16);
-        int h = Math.Min(Physical(Math.Max(60, Math.Min(height, 12000))), area.Height - 16);
+        int width = Math.Min(UserSized ? Width : PreferredWidth(), area.Width - 16);
+        int h = Math.Min(UserSized ? Height : Physical(Math.Max(60, Math.Min(height, 12000))), area.Height - 16);
         int x = positioned ? Left : area.Left + (area.Width - width) / 2;
         int y = positioned ? Top : area.Top + (area.Height - h) / 2;
         if (key == "panel")
@@ -402,11 +415,36 @@ internal sealed class Surface : Form
         web.Focus();
     }
 
-    public void DragTitle()
+    // WebView2 covers the entire client area, including the resize grips.
+    // Hand the drag to Windows so capture, constraints and Escape work normally.
+    private static readonly string[] edges = { "w", "e", "n", "nw", "ne", "s", "sw", "se" };
+
+    public void DragEdge(string edge)
     {
-        if (key == "panel") return;
+        int index = Array.IndexOf(edges, edge);
+        if (index >= 0) StartDrag(10 + index); // HTLEFT through HTBOTTOMRIGHT
+    }
+
+    public void DragTitle() { StartDrag(2); } // HTCAPTION
+
+    void StartDrag(int hit)
+    {
+        if (key == "panel" || !Visible || (MouseButtons & MouseButtons.Left) == 0) return;
+        Point p = Cursor.Position;
         ReleaseCapture();
-        PostMessage(Handle, 0x00A1, new IntPtr(2), IntPtr.Zero);
+        PostMessage(Handle, 0x00A1, new IntPtr(hit), new IntPtr((p.Y << 16) | (p.X & 0xffff)));
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        // WM_SIZING only occurs during an interactive resize, never for
+        // a title drag, DPI adjustment or the initial content measurement.
+        if (m.Msg == 0x0214 && !UserSized && key != "panel")
+        {
+            UserSized = true;
+            Send("{\"cmd\":\"resized\"}");
+        }
+        base.WndProc(ref m);
     }
 
     public void Dismiss()

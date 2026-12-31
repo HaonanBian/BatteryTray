@@ -4,13 +4,8 @@ The result is a single ``BatteryTray-Setup-<version>.exe`` that the user can
 run to install the app. It needs no extra runtime and no administrator
 rights.
 
-The build has three steps:
-
-1. The application is compiled with PyInstaller into a one file executable.
-2. The installer itself is compiled with PyInstaller as well. It carries the
-   application in a ``payload`` folder.
-3. Both are put into an installer image, and the installer executable is
-   placed next to the payload so that it can copy itself out.
+The installer carries the application plus a small, independent .NET
+Framework uninstaller. The same compiler builds the WebView2 host.
 
 Run with::
 
@@ -28,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build_installer"
 DIST = ROOT / "release"
-VERSION = "3.1.0"
+VERSION = "3.1.1"
 
 APP_NAME = "BatteryTray"
 APP_EXE = "BatteryTray.exe"
@@ -54,107 +49,49 @@ def build_app() -> Path:
     return exe
 
 
-def build_installer_exe(app_exe: Path | None = None) -> Path:
-    """Compiles the installer into a one file executable.
+def compile_helper(source: str, output: Path, *options: str) -> Path:
+    """Use the same system .NET Framework compiler as the WebView2 host."""
+    compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    run([str(compiler), "/nologo", "/target:winexe", "/platform:x64",
+         "/optimize+", "/codepage:65001", f"/out:{output}", *options,
+         str(ROOT / "installer" / source)], cwd=ROOT)
+    return output
 
-    When the application is given, it is bundled into the installer, so
-    the result is a single file that can be sent to somebody else.
-    """
+
+def build_uninstaller() -> Path:
+    """Include the same small remover in Setup and in-app upgrades."""
+    path = compile_helper("Uninstall.cs", BUILD / "dist" / UNINSTALL_EXE)
+    if path.stat().st_size > 64 * 1024:
+        raise ValueError("卸载程序超过 64 KiB，请检查是否重复打包了运行库")
+    return path
+
+
+def build_installer_exe(app_exe: Path) -> Path:
+    """Embed the exact standalone executable once. It also runs the wizard."""
+    from PyInstaller.archive.readers import CArchiveReader
+
     print("==> 编译安装向导…")
-    icon_value = str(ROOT / "assets" / "batterytray.ico")
-    icon_value = icon_value.replace("\\", "/")
-
-    bundled: list[str] = []
-    if app_exe is not None:
-        # The payload travels inside the installer as data files.
-        bundled = [
-            f"({str(app_exe)!r}, 'payload')",
-            f"({str(ROOT / 'assets' / 'batterytray.ico')!r}, 'payload/assets')",
-            f"({str(ROOT / 'assets' / 'batterytray.png')!r}, 'payload/assets')",
-        ]
-        for name in ("LICENSE", "LICENSE-MIT-legacy.txt"):
-            bundled.append(f"({str(ROOT / name)!r}, 'payload')")
-        readme = ROOT / "README.md"
-        if readme.is_file():
-            bundled.append(f"({str(readme)!r}, 'payload')")
-        # The check script travels with the application, so that a user
-        # whose devices are not shown can find out why.
-        check_script = ROOT / "check_batterytray.py"
-        if check_script.is_file():
-            bundled.append(f"({str(check_script)!r}, 'payload')")
-
-    datas = ""
-    if bundled:
-        datas = "    datas=[\n" + "".join(
-            f"        {item},\n" for item in bundled) + "    ],\n"
-    else:
-        datas = "    datas=[],\n"
-
-    spec = BUILD / "installer.spec"
-    spec.write_text(
-        "# -*- mode: python ; coding: utf-8 -*-\n"
-        '"""PyInstaller build script for the BatteryTray installer."""\n\n'
-        "block_cipher = None\n\n"
-        "a = Analysis(\n"
-        "    ['installer_entry.py'],\n"
-        f"    pathex=[{str(ROOT)!r}],\n"
-        "    binaries=[],\n"
-        f"{datas}"
-        "    hiddenimports=[\n"
-        "        'installer',\n"
-        "        'installer.wizard',\n"
-        "        'installer.payload',\n"
-        "    ],\n"
-        "    hookspath=[],\n"
-        "    hooksconfig={},\n"
-        "    runtime_hooks=[],\n"
-        "    excludes=['matplotlib', 'numpy', 'pytest'],\n"
-        "    win_no_prefer_redirects=False,\n"
-        "    win_private_assemblies=False,\n"
-        "    cipher=block_cipher,\n"
-        "    noarchive=False,\n"
-        ")\n\n"
-        "pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)\n\n"
-        "exe = EXE(\n"
-        "    pyz,\n"
-        "    a.scripts,\n"
-        "    a.binaries,\n"
-        "    a.zipfiles,\n"
-        "    a.datas,\n"
-        "    [],\n"
-        "    name='BatteryTray-Setup',\n"
-        "    debug=False,\n"
-        "    bootloader_ignore_signals=False,\n"
-        "    strip=False,\n"
-        "    upx=True,\n"
-        "    upx_exclude=[],\n"
-        "    runtime_tmpdir=None,\n"
-        "    console=False,\n"
-        "    disable_windowed_traceback=False,\n"
-        "    argv_emulation=False,\n"
-        "    target_arch=None,\n"
-        "    codesign_identity=None,\n"
-        "    entitlements_file=None,\n"
-        f"    icon={icon_value!r},\n"
-        ")\n",
-        encoding="utf-8")
-
-    entry = BUILD / "installer_entry.py"
-    entry.write_text(
-        '"""Entry point for the BatteryTray installer."""\n\n'
-        "from __future__ import annotations\n\n"
-        "import sys\n\n"
-        "from installer.wizard import main\n\n\n"
-        "if __name__ == '__main__':\n"
-        "    sys.exit(main())\n",
-        encoding="utf-8")
-
-    run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-         str(spec)], cwd=BUILD)
-    exe = BUILD / "dist" / "BatteryTray-Setup.exe"
-    if not exe.exists():
-        raise SystemExit("安装向导编译失败")
-    return exe
+    # Leave room for routine updates, but catch a return to the pre-slim
+    # 11.35 MiB standalone binary before publishing any packages.
+    if app_exe.stat().st_size > 11 * 1024 * 1024:
+        raise ValueError("主程序超过 11 MiB，请核对新增依赖")
+    package = CArchiveReader(str(app_exe))
+    remover = package.extract(r"installer\uninstall.exe")
+    if not remover.startswith(b"MZ") or len(remover) > 64 * 1024:
+        raise ValueError("缺少有效的独立卸载程序")
+    contents = package.open_embedded_archive("PYZ.pyz").toc
+    if not {"installer.wizard", "installer.payload", "installer.legacy", "tkinter"} <= contents.keys():
+        raise ValueError("主程序缺少安装向导或 Tk")
+    files = [f"/resource:{app_exe},{APP_EXE}"]
+    for name in ("LICENSE", "LICENSE-MIT-legacy.txt", "README.md", "check_batterytray.py",
+                 "assets/batterytray.ico", "assets/batterytray.png"):
+        files.append(f"/resource:{ROOT / name},{Path(name).name}")
+    setup = compile_helper("Setup.cs", BUILD / "dist" / "BatteryTray-Setup.exe",
+                           f"/win32icon:{ROOT / 'assets/batterytray.ico'}", *files)
+    if setup.stat().st_size - app_exe.stat().st_size > 256 * 1024:
+        raise ValueError("安装包额外开销超过 256 KiB，请核对打包内容")
+    return setup
 
 
 def make_portable(app_exe: Path) -> Path:
@@ -171,13 +108,10 @@ def make_portable(app_exe: Path) -> Path:
     shutil.copy2(app_exe, stage / APP_EXE)
     for name in ("LICENSE", "LICENSE-MIT-legacy.txt"):
         shutil.copy2(ROOT / name, stage / name)
-    assets = ROOT / "assets"
-    if assets.is_dir():
-        target = stage / "assets"
-        target.mkdir()
-        for item in assets.iterdir():
-            if item.is_file():
-                shutil.copy2(item, target / item.name)
+    # Keep the app icons, not the screenshots used by the repository README.
+    (stage / "assets").mkdir()
+    for name in ("batterytray.ico", "batterytray.png"):
+        shutil.copy2(ROOT / "assets" / name, stage / "assets" / name)
     readme = ROOT / "README.md"
     if readme.exists():
         shutil.copy2(readme, stage / "README.md")

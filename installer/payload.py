@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 APP_NAME = "BatteryTray"
-APP_VERSION = "3.1.0"
+APP_VERSION = "3.1.1"
 PUBLISHER = "BatteryTray"
 
 # The per-user uninstall entry. It lives under HKEY_CURRENT_USER, so no
@@ -25,34 +25,13 @@ PUBLISHER = "BatteryTray"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BatteryTray"
 
 
-def resources_dir() -> Path:
-    """The folder that holds the bundled files.
-
-    For the frozen installer this is the folder PyInstaller unpacks the
-    embedded files into, so the payload travels inside the executable and
-    the user only has to copy a single file around.
-    """
-    if getattr(sys, "frozen", False):
-        meipass = getattr(sys, "_MEIPASS", None)
-        if meipass:
-            return Path(meipass)
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent.parent
-
-
 def payload_dir() -> Path:
-    """The folder that holds the files to install."""
-    base = resources_dir()
-    candidate = base / "payload"
-    if candidate.is_dir():
-        return candidate
-    # Fall back to the folder the executable sits in, which is how the
-    # folder based build works.
-    if getattr(sys, "frozen", False):
-        candidate = Path(sys.executable).resolve().parent / "payload"
-        if candidate.is_dir():
-            return candidate
-    return base
+    """Setup extracts the standalone app and its companion files together."""
+    return Path(sys.executable).resolve().parent
+
+
+def uninstaller_source() -> Path:
+    return Path(sys._MEIPASS) / "installer" / "uninstall.exe"
 
 
 def default_install_dir() -> Path:
@@ -82,12 +61,6 @@ def desktop_dir() -> Path:
     """The desktop folder."""
     base = os.environ.get("USERPROFILE") or str(Path.home())
     return Path(base) / "Desktop"
-
-
-def config_dir() -> Path:
-    """The folder that holds the settings."""
-    base = os.environ.get("APPDATA") or str(Path.home())
-    return Path(base) / APP_NAME
 
 
 # --------------------------------------------------------------------------
@@ -136,36 +109,6 @@ def create_shortcut(shortcut: Path, target: str, arguments: str = "",
     return result.returncode == 0 and shortcut.exists()
 
 
-def delete_shortcut(shortcut: Path) -> bool:
-    """Removes a .lnk file."""
-    try:
-        if shortcut.exists():
-            shortcut.unlink()
-    except OSError:
-        return False
-    return True
-
-
-def shortcut_target(shortcut: Path) -> str:
-    """The target of a shortcut, used to check that it still works."""
-    if not shortcut.exists():
-        return ""
-    env = dict(os.environ)
-    env["LNK_PATH"] = str(shortcut)
-    script = (
-        "$s = (New-Object -ComObject WScript.Shell)"
-        ".CreateShortcut($env:LNK_PATH);"
-        "$s.TargetPath"
-    )
-    try:
-        result = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True, timeout=30, env=env)
-    except (subprocess.SubprocessError, OSError):
-        return ""
-    return result.stdout.decode(errors="replace").strip()
-
-
 # --------------------------------------------------------------------------
 # The registry
 # --------------------------------------------------------------------------
@@ -199,28 +142,6 @@ def register_uninstall(install_dir: Path, exe_name: str = "BatteryTray.exe") -> 
         key.Close()
 
 
-def unregister_uninstall() -> None:
-    """Removes the app from "Apps and features"."""
-    import winreg
-
-    try:
-        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY)
-    except OSError:
-        pass
-
-
-def is_installed() -> bool:
-    """Whether the app is registered as installed."""
-    import winreg
-
-    try:
-        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY)
-    except OSError:
-        return False
-    key.Close()
-    return True
-
-
 def installed_location() -> Path | None:
     """The folder the app was installed into."""
     import winreg
@@ -235,7 +156,29 @@ def installed_location() -> Path | None:
         return None
     finally:
         key.Close()
+    if not isinstance(value, str) or not Path(value).is_absolute():
+        return None
     return Path(value)
+
+
+def registered_uninstaller() -> Path | None:
+    """Only trust the exact per-user registration that Setup created."""
+    import winreg
+
+    folder = installed_location()
+    if not folder or folder == Path(folder.anchor) or folder.is_symlink() or folder.is_junction():
+        return None
+    target = folder / "uninstall.exe"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as key:
+            if winreg.QueryValueEx(key, "DisplayName")[0] != APP_NAME:
+                return None
+            command = winreg.QueryValueEx(key, "UninstallString")[0]
+    except OSError:
+        return None
+    if not isinstance(command, str) or command.casefold() != f'"{target}"'.casefold():
+        return None
+    return target if target.is_file() and not target.is_symlink() else None
 
 
 # --------------------------------------------------------------------------
@@ -243,73 +186,35 @@ def installed_location() -> Path | None:
 # --------------------------------------------------------------------------
 
 
-def stop_running_app() -> None:
-    """Closes a running copy of the app.
+def stop_running_app(target: Path) -> None:
+    """Only close the specific installed copy being upgraded."""
+    if not target.is_file():
+        return
+    script = (
+        "Get-Process -Name BatteryTray -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.Path -eq $env:BT_TARGET } | Stop-Process -Force"
+    )
+    subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True, timeout=15, env={**os.environ, "BT_TARGET": str(target)})
 
-    The files cannot be overwritten while the program holds them open.
-    """
-    for name in ("BatteryTray.exe",):
-        try:
-            subprocess.run(["taskkill", "/F", "/IM", name],
-                           capture_output=True, timeout=15)
-        except (subprocess.SubprocessError, OSError):
-            pass
 
-    # Windows needs a moment to release the file handles, so wait until
-    # the executable can be opened for writing again.
-    target = default_install_dir() / "BatteryTray.exe"
-    for _ in range(20):
-        if not target.exists():
-            return
-        try:
-            with open(target, "r+b"):
+def _copy_with_retry(source: Path, target: Path, attempts: int = 10) -> None:
+    """Stage next to the destination so a failed upgrade keeps the old file."""
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+        staged = Path(tmp.name)
+    try:
+        shutil.copy2(source, staged)
+        for attempt in range(attempts):
+            try:
+                staged.replace(target)
                 return
-        except OSError:
-            time.sleep(0.5)
-
-
-def uninstaller_source() -> Path:
-    """The file that gets installed as the uninstaller.
-
-    In the single file build the installer executable is its own
-    uninstaller, so it is copied instead of a separate file. The running
-    executable is the original file, not the copy PyInstaller unpacks into
-    the temporary folder, so the path comes from the first argument.
-    """
-    if getattr(sys, "frozen", False):
-        meipass = getattr(sys, "_MEIPASS", None)
-        if meipass:
-            bundled = Path(meipass) / "payload" / "uninstall.exe"
-            if bundled.is_file():
-                return bundled
-        # The installer is its own uninstaller. Copy the original file, not
-        # the unpacked one in the temporary folder.
-        original = sys.argv[0] if sys.argv else ""
-        if original:
-            candidate = Path(original).resolve()
-            if candidate.is_file():
-                return candidate
-        return Path(sys.executable).resolve()
-    return Path(__file__).resolve().parent.parent / "installer" / "uninstall.exe"
-
-
-def _copy_with_retry(source: Path, target: Path, attempts: int = 10) -> bool:
-    """Copies a file and waits if Windows still holds the old one open.
-
-    A running copy of the app keeps its own executable locked for a short
-    moment after it was killed, so the copy is retried a few times.
-    """
-    for attempt in range(attempts):
-        try:
-            shutil.copy2(source, target)
-            return True
-        except PermissionError:
-            if attempt == attempts - 1:
-                raise
-            time.sleep(0.5)
-        except OSError:
-            return False
-    return False
+            except PermissionError:
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(0.5)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def install(install_dir: Path, desktop_shortcut: bool = True,
@@ -320,37 +225,36 @@ def install(install_dir: Path, desktop_shortcut: bool = True,
     """
     actions: list[str] = []
     source = payload_dir()
-    install_dir = Path(install_dir)
+    install_dir = Path(install_dir).resolve()
 
     def report(message: str) -> None:
         actions.append(message)
         if progress is not None:
             progress(message)
 
-    stop_running_app()
+    files = [source / "BatteryTray.exe", uninstaller_source(), source / "README.md",
+             source / "check_batterytray.py", source / "LICENSE", source / "LICENSE-MIT-legacy.txt",
+             source / "assets/batterytray.ico", source / "assets/batterytray.png"]
+    for item in files:
+        if not item.is_file():
+            raise FileNotFoundError(f"安装包缺少 {item.name}")
+    if (install_dir == Path(install_dir.anchor) or install_dir.is_relative_to(source)
+            or (install_dir != installed_location() and install_dir.exists()
+                and any(install_dir.iterdir()))):
+        raise ValueError("请选择空文件夹或现有的 BatteryTray 安装目录。")
 
     report("正在创建安装目录…")
     install_dir.mkdir(parents=True, exist_ok=True)
 
     report("正在复制程序文件…")
-    for name in ("BatteryTray.exe", "README.md", "check_batterytray.py",
-                 "LICENSE", "LICENSE-MIT-legacy.txt"):
-        candidate = source / name
-        if candidate.is_file():
-            _copy_with_retry(candidate, install_dir / name)
-    # The uninstaller may be the installer itself in the single file build.
-    uninstaller = uninstaller_source()
-    if uninstaller.is_file():
-        _copy_with_retry(uninstaller, install_dir / "uninstall.exe")
-
-    # The icon is used for the shortcuts and the task bar.
-    assets = source / "assets"
-    if assets.is_dir():
-        target_assets = install_dir / "assets"
-        target_assets.mkdir(parents=True, exist_ok=True)
-        for item in assets.iterdir():
-            if item.is_file():
-                shutil.copy2(item, target_assets / item.name)
+    assets = install_dir / "assets"
+    assets.mkdir(exist_ok=True)
+    if assets.is_symlink() or assets.is_junction():
+        raise ValueError("安装目录中的 assets 不能是链接。")
+    stop_running_app(install_dir / "BatteryTray.exe")
+    for item in files:
+        destination = assets if item.parent == source / "assets" else install_dir
+        _copy_with_retry(item, destination / item.name)
 
     exe = install_dir / "BatteryTray.exe"
     icon = str(install_dir / "assets" / "batterytray.ico")
@@ -383,79 +287,9 @@ def install(install_dir: Path, desktop_shortcut: bool = True,
     return actions
 
 
-def uninstall(install_dir: Path, remove_settings: bool = False,
-              progress=None) -> list[str]:
-    """Removes the app again.
-
-    Returns the list of actions that were carried out.
-    """
-    actions: list[str] = []
-    install_dir = Path(install_dir)
-
-    def report(message: str) -> None:
-        actions.append(message)
-        if progress is not None:
-            progress(message)
-
-    stop_running_app()
-
-    report("正在删除快捷方式…")
-    delete_shortcut(start_menu_dir() / APP_NAME / f"{APP_NAME}.lnk")
-    delete_shortcut(desktop_dir() / f"{APP_NAME}.lnk")
-    delete_shortcut(startup_dir() / f"{APP_NAME}.lnk")
-    try:
-        menu_folder = start_menu_dir() / APP_NAME
-        if menu_folder.is_dir():
-            shutil.rmtree(menu_folder, ignore_errors=True)
-    except OSError:
-        pass
-
-    report("正在移除注册表项…")
-    unregister_uninstall()
-
-    if remove_settings:
-        report("正在删除设置文件…")
-        try:
-            shutil.rmtree(config_dir(), ignore_errors=True)
-        except OSError:
-            pass
-
-    report("正在删除程序文件…")
-    _remove_tree_later(install_dir)
-
-    return actions
-
-
-def _remove_tree_later(folder: Path) -> None:
-    """Deletes a folder once the uninstaller has closed itself.
-
-    The uninstaller runs from inside the folder it removes, so the files
-    cannot go away right away. A small helper waits for this process to end
-    and then does the work.
-    """
-    if not folder.exists():
-        return
-
-    # The helper lives in the temporary folder, not in the folder it
-    # deletes, because a running script cannot remove its own folder.
-    helper_dir = Path(tempfile.gettempdir()) / "batterytray-uninstall"
-    helper_dir.mkdir(parents=True, exist_ok=True)
-    bat = helper_dir / "cleanup.bat"
-    try:
-        bat.write_text(
-            "@echo off\r\n"
-            "ping 127.0.0.1 -n 3 > nul\r\n"
-            f'rmdir /s /q "{folder}"\r\n'
-            "del \"%~f0\"\r\n"
-            "rmdir \"%~dp0\" 2>nul\r\n",
-            encoding="mbcs", errors="replace")
-    except OSError:
-        # Without the helper the files stay behind, but the app is gone from
-        # the start menu all the same.
-        return
-
-    try:
-        # The working directory must not be the folder that gets deleted.
-        subprocess.Popen(["cmd.exe", "/c", str(bat)], cwd=str(helper_dir))
-    except (OSError, subprocess.SubprocessError):
-        pass
+def run_uninstaller(quiet: bool) -> int:
+    """Use the same registered remover for Setup and Windows Settings."""
+    exe = registered_uninstaller()
+    if not exe:
+        return 1
+    return subprocess.call([str(exe), "/quiet"] if quiet else [str(exe)])
