@@ -110,17 +110,20 @@ class SingleInstance:
         self._show_event = kernel32.CreateEventW(
             None, False, False, SHOW_EVENT_NAME
         )
+        kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+        kernel32.SetEvent.argtypes = [wt.HANDLE]
 
-    def wait_show(self, seconds: float) -> bool:
-        """Waits *seconds* for another launch to ask for the window."""
+    def wait_show(self, seconds: float | None = None) -> bool:
+        """Wait for a show request or shutdown, optionally with a timeout."""
         if not self._show_event:
             return False
-        kernel32 = self._kernel32
-        kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
-        result = kernel32.WaitForSingleObject(
-            self._show_event, int(seconds * 1000)
-        )
-        return result == 0
+        timeout = 0xFFFFFFFF if seconds is None else int(seconds * 1000)
+        return self._kernel32.WaitForSingleObject(self._show_event, timeout) == 0
+
+    def wake_listener(self) -> None:
+        """Unblock the listener before closing its handle."""
+        if self._show_event:
+            self._kernel32.SetEvent(self._show_event)
 
     def release(self) -> None:
         """Releases the mutex and closes the handle."""

@@ -396,6 +396,8 @@ def _system_lines(config: Config | None = None) -> list[str]:
         f"    轮询间隔: {config.poll_interval_seconds} 秒",
         f"    显示类型: {', '.join(config.kinds) or '无'}",
         f"    托盘图标: {'每个设备一个' if config.show_every_device else '只显示最低电量'}",
+        f"    弹窗入口: 主窗口={config.show_main_window_button}, "
+        f"设置={config.show_settings_button}",
         f"    隐藏未连接: {config.hide_disconnected}",
         f"    低电量提醒: {config.notify_low_battery}"
         f"（阈值 {config.low_battery_threshold}%，重复={config.low_battery_repeat}）",

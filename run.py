@@ -13,9 +13,10 @@ def main() -> int:
 
     set_dpi_aware()
 
-    from batterytray.app import TrayApp
+    from batterytray.trial.app import DesktopApp
+    from batterytray.trial.settings import DesktopConfig
 
-    app = TrayApp()
+    app = DesktopApp(DesktopConfig.load())
     if "--show" in sys.argv:
         # Open the main window straight away instead of waiting for the user
         # to click the tray icon.

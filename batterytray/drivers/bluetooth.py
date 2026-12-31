@@ -697,10 +697,8 @@ def read_devices() -> list[BluetoothDevice]:
                 break
             index += 1
 
-            name = _friendly_name(dev_info, info)
-            if not name:
-                continue
-
+            # Most present Windows nodes have no battery. Avoid a registry
+            # size query and string allocation for each of those nodes.
             level = _read_byte_property(dev_info, info, PID_BATTERY_LEVEL)
             if level is None:
                 continue
@@ -708,6 +706,9 @@ def read_devices() -> list[BluetoothDevice]:
                 # The property exists but the device is not reporting a level.
                 continue
 
+            name = _friendly_name(dev_info, info)
+            if not name:
+                continue
             address = _read_address(dev_info, info)
             key = address or name
             if key in found:

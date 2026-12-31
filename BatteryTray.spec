@@ -1,13 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller build script for BatteryTray."""
 
+import sys
+import tkinter
+
+sys.path.insert(0, SPECPATH)
+from build_trial import HOST, UI_FILES, compile_host, assemble_page, license_data
+
+# Ensure the legacy dialogs and fallback UI will be collected by PyInstaller.
+tkinter.Tcl().eval("info library")
+compile_host()
+assemble_page()
 block_cipher = None
 
 a = Analysis(
     ["run.py"],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[(str(HOST / name), "trial") for name in UI_FILES] + license_data(),
     hiddenimports=[
         "batterytray.app",
         "batterytray.art",
@@ -51,6 +61,9 @@ a = Analysis(
     ],
     hookspath=[],
     hooksconfig={},
+    # The frozen tray never uses Python docstrings. Keep its bytecode and
+    # embedded interpreter at the same optimization level (-OO).
+    optimize=2,
     runtime_hooks=[],
     excludes=[
         "matplotlib",
@@ -65,6 +78,11 @@ a = Analysis(
         "PIL.AvifImagePlugin",
         "PIL.WebPImagePlugin",
         "PIL.ImageCms",
+        # Pillow's preinit also tries these on the first ICO save. Our
+        # Windows icons need only ICO, PNG and BMP, including in the Tk UI.
+        "PIL.GifImagePlugin",
+        "PIL.JpegImagePlugin",
+        "PIL.PpmImagePlugin",
         # The update check talks to GitHub through wininet.dll, so the
         # whole OpenSSL stack that urllib would pull in (libssl plus
         # libcrypto are two megabytes) is dead weight. Dropping the
@@ -125,7 +143,7 @@ exe = EXE(
     a.binaries,
     a.zipfiles,
     a.datas,
-    [],
+    [("O", None, "OPTION"), ("O", None, "OPTION")],
     name="BatteryTray",
     debug=False,
     bootloader_ignore_signals=False,

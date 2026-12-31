@@ -108,20 +108,29 @@ def enumerate_interfaces(vendor_id: int | None = None) -> list[dict]:
     machine that has no HID device attached.
     """
     cache = getattr(_cycle, "cache", None)
-    if cache is not None and diagnosing() and vendor_id is not None:
-        return [d for d in enumerate_interfaces() if d.get("vendor_id") == vendor_id]
-    if cache is not None and vendor_id in cache:
-        # A copy per caller, so nobody can trim the shared list in place.
-        return [dict(entry) for entry in cache[vendor_id]]
-    found = _enumerate(vendor_id)
-    if cache is not None:
-        cache[vendor_id] = found
-        return [dict(entry) for entry in found]
-    return found
+    if cache is None:
+        return _enumerate(vendor_id) or []
+
+    # Every poll needs the full list for the multi-vendor drivers. Filter
+    # that snapshot in memory, returning independent records to each caller.
+    if None not in cache:
+        cache[None] = _enumerate()
+    entries = cache[None]
+    if entries is not None:
+        return [dict(d) for d in entries
+                if vendor_id is None or d.get("vendor_id") == vendor_id]
+
+    # A failed full scan must not prevent a narrower request succeeding.
+    # Diagnostics deliberately report just the original snapshot/error.
+    if vendor_id is None or diagnosing():
+        return []
+    if vendor_id not in cache:
+        cache[vendor_id] = _enumerate(vendor_id)
+    return [dict(d) for d in cache[vendor_id] or ()]
 
 
-def _enumerate(vendor_id: int | None = None) -> list[dict]:
-    """Asks the HID subsystem, turning a refusal into an empty list."""
+def _enumerate(vendor_id: int | None = None) -> list[dict] | None:
+    """Distinguish a failed enumeration from a successful empty one."""
     global _failure_count, _last_error
     try:
         if vendor_id is None:
@@ -136,7 +145,7 @@ def _enumerate(vendor_id: int | None = None) -> list[dict]:
         else:
             _failure_count += 1
             _last_error = message
-        return []
+        return None
 
 
 def failure_count() -> int:

@@ -1,4 +1,4 @@
 """Windows tray app that shows peripheral battery levels."""
 
-__version__ = "2.3.2"
+__version__ = "3.1.0"
 APP_NAME = "BatteryTray"

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -128,7 +129,7 @@ def parse_version(text: str) -> tuple[int, ...]:
     not a number ends the comparison, so ``1.2.0-beta`` becomes
     ``(1, 2, 0)`` as well.
     """
-    cleaned = str(text or "").strip().lstrip("vV")
+    cleaned = str(text or "").strip().lstrip("vV").split("-", 1)[0]
     parts: list[int] = []
     for chunk in cleaned.split("."):
         digits = ""
@@ -144,7 +145,14 @@ def parse_version(text: str) -> tuple[int, ...]:
 
 def is_newer(latest: str, current: str) -> bool:
     """Whether ``latest`` is a newer version than ``current``."""
-    return parse_version(latest) > parse_version(current)
+    # Old clients compare the numeric part, so a 2.x install sees 3.0.0-beta.1.
+    # Once on the beta, compare its sequence and allow the final 3.0.0 too.
+    def key(text):
+        number = parse_version(text)
+        match = re.fullmatch(r"[vV]?\d+(?:\.\d+)*-beta\.(\d+)", text.strip(), re.I)
+        return number, (0, int(match[1])) if match else (1, 0)
+
+    return key(latest) > key(current)
 
 
 def _find_asset(assets: list[dict], marker: str) -> tuple[str, str]:

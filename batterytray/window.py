@@ -44,6 +44,57 @@ def pick_font_family(root: tk.Misc) -> str:
     return "TkDefaultFont"
 
 
+def show_update_dialog(window):
+    """Shows the window that looks for a newer release.
+
+    The check itself runs in a thread, so the window is not blocked
+    while GitHub is asked.
+    """
+    from .updatedialog import UpdateDialog
+
+    app = window.app
+    if app is None or not hasattr(app, "check_update_async"):
+        dialog = UpdateDialog(window, window.family, window.dpi)
+        dialog.show_failed("无法检查更新")
+        return dialog
+
+    def install(release, on_progress, on_done, on_error, on_retry):
+        """Downloads the release and puts it in place."""
+        app.download_update_async(release, on_progress=on_progress,
+                                  on_done=on_done, on_error=on_error,
+                                  on_retry=on_retry)
+
+    def found(release):
+        """Shows what the check found."""
+        if not dialog.winfo_exists():
+            return
+        if release is None:
+            window.set_update_available(False)
+            dialog.show_up_to_date()
+        else:
+            window.set_update_available(True)
+            if hasattr(app, "note_update_found"):
+                app.note_update_found(release)
+            dialog.show_new_version(release)
+
+    def failed(reason: str):
+        """Says that the check did not work out."""
+        if dialog.winfo_exists():
+            dialog.show_failed(reason)
+
+    def check_again():
+        app.check_update_async(on_result=found, on_error=failed)
+
+    def skip(version):
+        if hasattr(app, "skip_update_version"):
+            app.skip_update_version(version)
+
+    dialog = UpdateDialog(window, window.family, window.dpi, on_install=install,
+                          on_check=check_again, on_skip=skip)
+    app.check_update_async(on_result=found, on_error=failed)
+    return dialog
+
+
 class BatteryWindow(tk.Tk):
     """The main window: a header, the device cards and a footer."""
 
@@ -58,7 +109,8 @@ class BatteryWindow(tk.Tk):
         # picks it up; Tkinter itself is not thread safe.
         self._pending: queue.Queue = queue.Queue()
 
-        self.title("BatteryTray")
+        from . import __version__
+        self.title(f"BatteryTray {__version__} 测试版" if "-beta." in __version__ else "BatteryTray")
         self.configure(bg=BG)
         # The window can be resized freely. The minimum keeps the header
         # and the footer readable, the canvas scrolls whatever does not
@@ -91,7 +143,14 @@ class BatteryWindow(tk.Tk):
         # The popup that the tray icon shows; it lives on top of the window.
         from .quickpanel import QuickPanel
 
-        self.quick_panel = QuickPanel(self, on_open=self._open_main_from_panel)
+        config = getattr(self.app, "config", None)
+        self.quick_panel = QuickPanel(
+            self,
+            on_open=self.show,
+            on_settings=self.open_settings,
+            show_main_button=getattr(config, "show_main_window_button", True),
+            show_settings_button=getattr(config, "show_settings_button", True),
+        )
 
         # The card that says a device is low on charge. It is built the
         # first time it is needed, so a run without a notification does
@@ -510,11 +569,6 @@ class BatteryWindow(tk.Tk):
         """Shows or hides the popup with the battery levels."""
         self.quick_panel.toggle()
 
-    def _open_main_from_panel(self) -> None:
-        """Closes the tray strip and opens the full window."""
-        self.quick_panel.hide()
-        self.show()
-
     def notify_low_battery(self, device) -> None:
         """Shows the card that says a device is low on charge.
 
@@ -550,56 +604,17 @@ class BatteryWindow(tk.Tk):
             return
 
         self.app.apply_config(new_config)
+        self.quick_panel.set_action_visibility(
+            show_main_button=new_config.show_main_window_button,
+            show_settings_button=new_config.show_settings_button,
+        )
         if new_config.show_mouse_runtime != config.show_mouse_runtime:
             # Apply the toggle to cached readings without waiting for HID.
             self.quick_panel.set_devices(
                 self.app.devices, show_runtime=new_config.show_mouse_runtime)
 
     def open_update_check(self) -> None:
-        """Shows the window that looks for a newer release.
-
-        The check itself runs in a thread, so the window is not blocked
-        while GitHub is asked.
-        """
-        from .updatedialog import UpdateDialog
-
-        app = self.app
-        if app is None or not hasattr(app, "check_update_async"):
-            dialog = UpdateDialog(self, self.family, self.dpi)
-            dialog.show_failed("无法检查更新")
-            return
-
-        def install(release, on_progress, on_done, on_error, on_retry):
-            """Downloads the release and puts it in place."""
-            app.download_update_async(release, on_progress=on_progress,
-                                      on_done=on_done, on_error=on_error,
-                                      on_retry=on_retry)
-
-        def found(release):
-            """Shows what the check found."""
-            if release is None:
-                self.set_update_available(False)
-                dialog.show_up_to_date()
-            else:
-                self.set_update_available(True)
-                if hasattr(app, "note_update_found"):
-                    app.note_update_found(release)
-                dialog.show_new_version(release)
-
-        def failed(reason: str):
-            """Says that the check did not work out."""
-            dialog.show_failed(reason)
-
-        def check_again():
-            app.check_update_async(on_result=found, on_error=failed)
-
-        def skip(version):
-            if hasattr(app, "skip_update_version"):
-                app.skip_update_version(version)
-
-        dialog = UpdateDialog(self, self.family, self.dpi, on_install=install,
-                              on_check=check_again, on_skip=skip)
-        app.check_update_async(on_result=found, on_error=failed)
+        show_update_dialog(self)
 
     def _update_scrollbar(self) -> None:
         """Shows the scrollbar only when the content does not fit."""

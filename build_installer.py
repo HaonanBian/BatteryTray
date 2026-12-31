@@ -28,7 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build_installer"
 DIST = ROOT / "release"
-VERSION = "2.3.2"
+VERSION = "3.1.0"
 
 APP_NAME = "BatteryTray"
 APP_EXE = "BatteryTray.exe"
@@ -72,6 +72,8 @@ def build_installer_exe(app_exe: Path | None = None) -> Path:
             f"({str(ROOT / 'assets' / 'batterytray.ico')!r}, 'payload/assets')",
             f"({str(ROOT / 'assets' / 'batterytray.png')!r}, 'payload/assets')",
         ]
+        for name in ("LICENSE", "LICENSE-MIT-legacy.txt"):
+            bundled.append(f"({str(ROOT / name)!r}, 'payload')")
         readme = ROOT / "README.md"
         if readme.is_file():
             bundled.append(f"({str(readme)!r}, 'payload')")
@@ -167,6 +169,8 @@ def make_portable(app_exe: Path) -> Path:
     stage.mkdir(parents=True)
 
     shutil.copy2(app_exe, stage / APP_EXE)
+    for name in ("LICENSE", "LICENSE-MIT-legacy.txt"):
+        shutil.copy2(ROOT / name, stage / name)
     assets = ROOT / "assets"
     if assets.is_dir():
         target = stage / "assets"

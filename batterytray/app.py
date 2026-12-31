@@ -422,7 +422,7 @@ def build_tooltip(devices: list[Device]) -> str:
     return tooltip
 
 
-def build_menu(config: Config, icon: pystray.Icon,
+def build_menu(config: Config | Callable[[], Config], icon: pystray.Icon,
                refresh: Callable[[], None],
                show_window: Callable[[], None],
                toggle_panel: Callable[[], None],
@@ -430,9 +430,14 @@ def build_menu(config: Config, icon: pystray.Icon,
                quit_app: Callable[[], None],
                check_update: Callable[[], None] | None = None) -> pystray.Menu:
     """Builds the right-click menu."""
+    # Tray icons can outlive the config object replaced by apply_config.
+    # Resolve it at click time so autostart never saves stale preferences.
+    def get_config() -> Config:
+        return config() if callable(config) else config
+
     autostart_item = pystray.MenuItem(
         "Start with Windows",
-        lambda icon, item: _toggle_autostart(icon, item, config),
+        lambda icon, item: _toggle_autostart(icon, item, get_config()),
         checked=lambda item: autostart.is_enabled(),
     )
     return pystray.Menu(
@@ -447,8 +452,7 @@ def build_menu(config: Config, icon: pystray.Icon,
         pystray.MenuItem("检查更新",
                          lambda icon, item: check_update() if check_update else None),
         autostart_item,
-        pystray.MenuItem("打开启动文件夹",
-                         lambda icon, item: _open_startup_folder(icon, item, config)),
+        pystray.MenuItem("打开启动文件夹", _open_startup_folder),
         pystray.MenuItem("退出", lambda icon, item: quit_app()),
     )
 
@@ -462,7 +466,7 @@ def _toggle_autostart(icon: pystray.Icon, item, config: Config) -> None:
         icon.update_menu()
 
 
-def _open_startup_folder(icon: pystray.Icon, item, config: Config) -> None:
+def _open_startup_folder() -> None:
     """Opens the Startup folder so the user can see the shortcut."""
     import os
     import subprocess
@@ -694,6 +698,27 @@ class TrayApp:
         with self._icon_lock:
             self._sync_tray_icons_locked(devices)
 
+    def _tray_art(self, device: Device | None):
+        theme = getattr(self.config, "tray_theme", "system")
+        if device is None:
+            return (build_device_icon("device", None, connected=False,
+                                      size=64, tray_theme=theme),
+                    "BatteryTray: no devices connected")
+        return (build_device_icon(device.kind, device.percent, device.charging,
+                                  device.connected, size=64, tray_theme=theme),
+                self._icon_title(device))
+
+    def _tray_menu(self, icon: pystray.Icon) -> pystray.Menu:
+        return build_menu(
+            lambda: self.config, icon,
+            refresh=self._request_refresh,
+            show_window=self._show_window,
+            toggle_panel=self._toggle_panel,
+            open_settings=self._open_settings,
+            check_update=self._check_update,
+            quit_app=self._quit,
+        )
+
     def _sync_tray_icons_locked(self, devices: list[Device]) -> None:
         selected = self._tray_devices(devices)
         wanted: dict[str, Device | None] = {}
@@ -707,39 +732,25 @@ class TrayApp:
         for name in list(self._icons):
             if name in wanted:
                 continue
+            stale = self._icons.pop(name)
             try:
-                self._icons[name].stop()
+                stale.stop()
             except Exception:
                 pass
-            self._icons.pop(name, None)
 
         for name, device in wanted.items():
-            if device is None:
-                image = build_device_icon(
-                    "device", None, connected=False, size=64,
-                    tray_theme=getattr(self.config, "tray_theme", "system"))
-                title = "BatteryTray: no devices connected"
-            else:
-                image = build_device_icon(
-                    device.kind, device.percent, device.charging,
-                    device.connected, size=64,
-                    tray_theme=getattr(self.config, "tray_theme", "system"))
-                title = self._icon_title(device)
+            image, title = self._tray_art(device)
 
             icon = self._icons.get(name)
             if icon is None:
                 icon = pystray.Icon(name, icon=image, title=title)
-                icon.menu = build_menu(
-                    self.config, icon,
-                    refresh=self._request_refresh,
-                    show_window=self._show_window,
-                    toggle_panel=self._toggle_panel,
-                    open_settings=self._open_settings,
-                    check_update=self._check_update,
-                    quit_app=self._quit,
-                )
-                icon.run_detached()
+                icon.menu = self._tray_menu(icon)
                 self._icons[name] = icon
+                try:
+                    icon.run_detached(setup=self._show_icon_if_current)
+                except Exception:
+                    self._icons.pop(name, None)
+                    raise
             else:
                 try:
                     icon.icon = image
@@ -748,6 +759,15 @@ class TrayApp:
                 except Exception:
                     # The shell may be restarting; the next poll tries again.
                     pass
+
+    def _show_icon_if_current(self, icon: pystray.Icon) -> None:
+        # The first reading can replace the placeholder before pystray
+        # starts its message loop. stop() has no effect until this callback.
+        # Do not take _icon_lock here: stop() joins the setup thread.
+        if self._stop.is_set() or self._icons.get(icon.name) is not icon:
+            icon.stop()
+        else:
+            icon.visible = True
 
     def _check_low_battery(self, devices: list[Device]) -> None:
         """Sends a reminder when a device gets low, and again if it stays low.
@@ -1002,9 +1022,7 @@ class TrayApp:
             singleton.show_running_instance()
             return
         self._guard = guard
-        threading.Thread(
-            target=self._watch_show_requests, daemon=True
-        ).start()
+        watcher = threading.Thread(target=self._watch_show_requests, daemon=True)
 
         # An update leaves its helper behind in the temporary folder; the
         # helper cannot remove the folder it is read from, so the copy it
@@ -1031,6 +1049,7 @@ class TrayApp:
             self.check_update_silently()
 
         try:
+            watcher.start()
             self._window.mainloop()
         finally:
             self._stop.set()
@@ -1043,12 +1062,20 @@ class TrayApp:
                     icon.stop()
                 except Exception:
                     pass
-            guard.release()
+            self._release_guard(watcher)
+
+    def _release_guard(self, watcher: threading.Thread) -> None:
+        # Both UI paths set _stop before calling this. Never close an event
+        # handle while another thread is waiting on it.
+        if watcher.is_alive():
+            self._guard.wake_listener()
+            watcher.join()
+        self._guard.release()
 
     def _watch_show_requests(self) -> None:
         """Shows the window when someone starts the program a second time."""
-        while not self._stop.is_set():
-            if self._guard.wait_show(0.5):
+        while not self._stop.is_set() and self._guard.wait_show():
+            if not self._stop.is_set():
                 self._post_to_window(self._show_window)
 
     def _show_window(self) -> None:
