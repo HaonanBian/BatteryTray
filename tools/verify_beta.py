@@ -33,6 +33,9 @@ from batterytray.trial.settings import DesktopConfig
     ("v3.1.1", "3.0.2", True),
     ("v3.1.1", "3.1.0", True),
     ("v3.1.1", "3.1.1", False),
+    ("v3.1.2", "3.1.1", True),
+    ("v3.1.2", "3.1.2", False),
+    ("v3.1.1", "3.1.2", False),
 ])
 def test_beta_update_order(latest, current, expected):
     assert update.is_newer(latest, current) is expected

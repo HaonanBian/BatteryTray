@@ -49,20 +49,27 @@ function icon(d,size,style,dark,bar=false){
   '<circle cx="20" cy="20" r="17.7" stroke="'+ink+'" stroke-opacity=".16" stroke-width="'+pen+'"/>'+
   (pct?'<circle cx="20" cy="20" r="17.7" stroke="'+hue+'" stroke-width="'+pen+'" pathLength="100" stroke-dasharray="'+pct+' 100" transform="rotate(-90 20 20)"/>':'')+
   '<g transform="translate(9.2 9.2) scale(.9)" color="'+ink+'" stroke="currentColor" stroke-width="'+(classic?3.3:1.9)+'">'+glyphs[glyph]+'</g>'+
-  (d.charging?'<circle cx="33" cy="33" r="6" fill="#10a974"/><g transform="translate(28 28) scale(.42)" color="#102033" stroke="currentColor">'+glyphs.bolt+'</g>':'')+'</svg>';
+  (d.connected&&d.charging?'<circle cx="33" cy="33" r="6" fill="#10a974"/><g transform="translate(28 28) scale(.42)" color="#102033" stroke="currentColor">'+glyphs.bolt+'</g>':'')+'</svg>';
+}
+
+function stateIcon(state){
+ const glyph={charging:'bolt',full:'check',low:'alert'}[state];
+ return glyph?svg(glyph,14):'';
 }
 
 function emptyList(){
  const off=!s.on.some(Boolean);
  const waiting=!snapshot.refreshed&&!snapshot.failed&&!off;
  const msg=off?'未选择设备类型':waiting?'正在读取设备电量…':snapshot.failed?'本次读取失败':'未检测到已连接的设备';
- return '<div class="empty-list" role="status">'+msg+
-   (waiting?'':button('devices',0,'选择设备','text-action')+
-     (!off?button('diagnose',0,'设备诊断','text-action'):''))+'</div>';
+ const actions=button('devices',0,'选择设备','text-action')+
+   (!off?button('diagnose',0,'设备诊断','text-action'):'');
+ return '<div class="empty-list" role="status">'+
+   (view==='home'?svg(snapshot.failed?'alert':'devices',28):'')+msg+
+   (waiting?'':'<div class="tools">'+actions+'</div>')+'</div>';
 }
 
 function homeRow(d,i){
- const [kind]=types[d.kind]??['设备'];
+ const [kind,g]=types[d.kind]??['设备','devices'];
  const [text,state]=status(d);
  const name=escapeText(d.name);
  if(editingId===d.id){
@@ -74,14 +81,17 @@ function homeRow(d,i){
  const controls=(d.kind==='mouse'?button('mouse',i,svg('gear',15),'tool pen',undefined,'鼠标板载设置'):'')+
   button('rename',i,svg('edit',15),'tool pen',undefined,'修改'+kind+'名称');
  const desc='<span class="detail">'+kind+'<span class="sep">·</span><span class="state '+state+'">'+
-  (d.charging&&d.connected?svg('bolt',12):'')+text+'</span></span>';
- const glyph=s.style===2?battery(d,61.2):icon(d,42,s.style,palette().invert);
- const pct=s.style===2?'':'<b>'+amount(d)+'</b>';
- const info=d.details.map(([k,v])=>'<span>'+escapeText(k)+'</span><strong>'+escapeText(v)+'</strong>').join('');
- const details=expanded.has(d.id)?'<div class="details">'+info+'</div>':'';
- return '<div class="home-row"><span class="level">'+glyph+'</span>'+
-  '<button type="button" class="nameplate" data-op="details" data-value="'+i+'" aria-expanded="'+expanded.has(d.id)+'">'+
-  '<strong class="model">'+name+'</strong>'+desc+'</button><div class="tools">'+pct+controls+'</div>'+details+'</div>';
+  stateIcon(state)+text+'</span></span>';
+ const numeric=s.style===2;
+ const glyph=numeric?svg(g,26):icon(d,40,s.style,palette().invert);
+ const value=numeric?battery(d,56):'<b class="'+state+'">'+amount(d)+'</b>';
+ const open=expanded.has(d.id);
+ const details=open?'<div class="details">'+d.details.map(([k,v])=>
+  '<span>'+escapeText(k)+'</span><strong>'+escapeText(v)+'</strong>').join('')+'</div>':'';
+ return '<div class="home-row'+(d.connected?'':' offline')+'"><span class="device-symbol">'+glyph+'</span>'+
+  '<button type="button" class="nameplate" data-op="details" data-value="'+i+'" aria-expanded="'+open+'" title="'+(open?'收起':'展开')+'设备详情">'+
+  '<span class="device-name"><strong class="model">'+name+'</strong>'+svg('up',14)+'</span>'+desc+'</button>'+
+  '<div class="tools">'+controls+'</div><span class="level">'+value+'</span>'+details+'</div>';
 }
 
 function titleBar(closeLabel,tools=''){
@@ -95,15 +105,17 @@ function homeWindow(rows,p){
  const bg=mix(p.canvas,warning?'#ee5446':p.tone,.105);
  workspace.style.setProperty('--status-bg',bg);
  workspace.style.setProperty('--status-ink',readable(warning?(p.invert?'#FFA496':'#B22D23'):p.tone,bg));
- const mark=attention?'<span class="lowest">'+(warning?svg('alert',14):svg('check',13))+'最低 '+attention.pct+'%</span>':'';
+ const connected=rows.filter(d=>d.connected).length;
+ const mark=attention&&(rows.length>1||warning)?'<span class="lowest">'+(warning?svg('alert',14):svg('check',13))+'最低 '+attention.pct+'%</span>':'';
  const header=titleBar('隐藏主窗口',button('settings',0,svg('gear',18),'tool',undefined,'打开设置'));
  const roster='<div class="roster">'+(rows.length?rows.map(homeRow).join(''):emptyList())+'</div>';
- const heading='<div class="bar-heading"><h2>我的设备</h2>'+mark+'</div>';
- const label=snapshot.failed?'刷新失败，请查看设备诊断':rows.filter(d=>d.connected).length+' 个已连接'+
-   (snapshot.refreshed?' · '+escapeText(snapshot.refreshed)+' 更新':'');
+ const count=rows.length?'<span class="connected-count">'+connected+' 个已连接</span>':'';
+ const heading='<div class="bar-heading"><h2>我的设备</h2>'+count+mark+'</div>';
+ const label=snapshot.failed?'刷新失败，请查看设备诊断':
+   (snapshot.refreshed?'更新于 '+escapeText(snapshot.refreshed):'');
  const check=snapshot.version?button('update',0,(snapshot.updateAvailable?'● 有新版本':'检查更新'),'text-action',undefined,'检查更新'):'';
- const footer='<footer class="window-end"><span role="status">'+label+'</span>'+check+
-  button('refresh',0,svg('reload',14)+(refreshing?'刷新中…':'刷新'),'text-action')+'</footer>';
+ const footer='<footer class="window-end"><span role="status">'+label+'</span><div class="tools">'+check+
+  button('refresh',0,svg('reload',14)+(refreshing?'刷新中…':'刷新'),'text-action')+'</div></footer>';
  return '<main class="device-home sheet" aria-label="BatteryTray 主窗口">'+header+heading+roster+footer+'</main>';
 }
 
@@ -178,10 +190,12 @@ function paintProgress({percent,received,size}){
 function flyRow(d,i){
  const [kind,g]=types[d.kind]??['设备','devices'];
  const [text,state]=status(d);
- const mark=s.style===2?svg(g,24):icon(d,41,s.style,palette().invert);
- const pct=s.style===2?battery(d,48):(d.charging?svg('bolt',14):'')+amount(d);
+ const mark=s.style===2?svg(g,24):icon(d,40,s.style,palette().invert);
+ const pct=stateIcon(state)+(s.style===2?battery(d,48):amount(d));
+ const runtime=s.runtime&&d.runtime;
+ const estimate=runtime?(state==='low'?text+' · ':'')+escapeText(runtime):text;
  const details='<span class="metadata"><span>'+kind+' · '+escapeText(d.connection)+'</span><span class="estimate">'+
-  escapeText(s.runtime&&d.runtime?d.runtime:text)+'</span></span>';
+  estimate+'</span></span>';
  return '<button type="button" data-op="home" data-value="'+i+'" class="fly-row"><span class="face">'+mark+
   '</span><strong class="model">'+escapeText(d.name)+'</strong><b class="percent '+state+'" aria-label="电量 '+amount(d)+'">'+pct+'</b>'+details+'</button>';
 }
@@ -200,7 +214,6 @@ function quickPanel(rows){
 function paintWorkspace(){
  paint();
  const p=palette();
- workspace.style.setProperty('--body-ink',readable(p.ink,p.paper));
  workspace.style.setProperty('--green-ink',readable(p.invert?'#69D6A6':'#087750',p.paper));
  workspace.style.setProperty('--low-ink',readable(p.invert?'#FFA398':'#BD342E',p.paper));
  return p;

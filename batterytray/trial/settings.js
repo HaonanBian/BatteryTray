@@ -33,7 +33,8 @@ function svg(name,size=16){
 const media=window.matchMedia('(prefers-color-scheme: dark)');
 const darkFor=mode=>mode===2||(mode===0&&media.matches);
 function button(op,value,content,cls='',pressed,label=''){
- return '<button type="button" class="cursor-interaction '+cls+'" data-op="'+op+'" data-value="'+value+'"'+(pressed===undefined?'':' aria-pressed="'+pressed+'"')+(label?' aria-label="'+label+'"':'')+'>'+content+'</button>';
+ const hint=label&&(op==='theme'||cls==='dismiss'||cls.startsWith('tool'))?' title="'+label+'"':'';
+ return '<button type="button" class="cursor-interaction '+cls+'" data-op="'+op+'" data-value="'+value+'"'+(pressed===undefined?'':' aria-pressed="'+pressed+'"')+(label?' aria-label="'+label+'"':'')+hint+'>'+content+'</button>';
 }
 function toggle(key,enabled,name,disabled=false){
  return '<input class="bt-switch cursor-interaction" type="checkbox" role="switch" aria-label="'+name+'" data-key="'+key+'"'+(enabled?' checked':'')+(disabled?' disabled':'')+'>';
@@ -117,10 +118,10 @@ function palette(){
  const colorset=colors[s.custom?s.seed:s.theme];
  const user=s.custom?s[side()]:[];
  const tone=user[0]||colorset[dark?2:1];
- const canvas=user[1]||mix(dark?'#1C1E25':'#F6F7FA',tone,.05);
+ const canvas=user[1]||mix(dark?'#171B22':'#F6F7FA',tone,.035);
  const invert=strongest(canvas)==='#FFFFFF';
  const ink=readable(invert?'#F5F7FC':'#17202D',canvas);
- const paper=user[1]?mix(canvas,strongest(canvas)==='#FFFFFF'?'#000000':'#FFFFFF',.17):(dark?'#303139':'#FFFFFF');
+ const paper=user[1]?mix(canvas,strongest(canvas)==='#FFFFFF'?'#000000':'#FFFFFF',.17):(dark?mix('#242932',tone,.035):'#FFFFFF');
  const navigation=user[2]||mix(canvas,ink,.065);
  return {dark,canvas,ink,tone,paper,navigation,invert,colors:[tone,canvas,navigation]};
 }
@@ -148,6 +149,7 @@ function paint(){
   sub:readable(mix(p.canvas,p.ink,.76),p.canvas),group,
   'accent-ink':readable(p.tone,p.canvas),
   'paper-ink':readable(p.tone,p.paper),
+  'body-ink':readable(p.ink,p.paper),
   'select-ink':readable(p.ink,group),
   'paper-sub':readable(mix(p.paper,p.ink,.76),p.paper),
   'edit-keyline':readable(p.tone,group,3.1),
@@ -213,7 +215,7 @@ function deviceSettings(){
   const [title,g]=types[kind];
   return '<label class="device-option"><span class="devsymbol">'+svg(g,22)+'</span><span><strong>'+title+'</strong><span class="sub" data-kind="'+kind+'">'+escapeText(kindDescription(kind))+'</span></span>'+toggle('on'+i,s.on[i],title)+'</label>';
  }).join('');
- return '<div class="device-grid">'+cards+'</div>'+heading('设备列表',block(pollRow(s)+hideRow(s)));
+ return heading('设备类型','<div class="device-grid">'+cards+'</div>')+heading('设备列表',block(pollRow(s)+hideRow(s)));
 }
 function kindDescription(kind){
  if(!s.on[kinds.indexOf(kind)])return '已关闭';

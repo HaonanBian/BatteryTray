@@ -33,31 +33,33 @@ input[type=text] {user-select:text}
 #batterytray .bt-surface :is(button,select):hover{filter:brightness(.95)}
 #batterytray .bt-surface button:active{transform:translateY(1px)}
 #batterytray .bt-surface button:disabled{opacity:.65;transform:none}
+#batterytray .bt-surface :is(button,input,select):focus-visible{outline:2px solid var(--keyline);outline-offset:2px}
+#batterytray .bt-surface [data-rail].has-lens button:focus-visible{outline:none}
 #batterytray .bt-surface svg{display:block;flex:none}
 #batterytray .bt-surface img{display:block;object-fit:contain;flex:none}
 #batterytray .bt-surface .sheet{border-radius:var(--round);background:var(--canvas);box-shadow:var(--shadow);min-width:0;position:relative}
 #batterytray .bt-surface .sheet:after{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;box-shadow:inset 0 0 0 1px light-dark(#ffffffb8,#ffffff16)}
-#batterytray .bt-surface .window{min-height:530px;display:flex;flex-direction:column}
+#batterytray .bt-surface .window{--gutter:24px;display:flex;flex-direction:column}
 #batterytray .bt-surface .brand{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:650;letter-spacing:-.35px}
 #batterytray .bt-surface .brand img{border-radius:7px}
 #batterytray .bt-surface .bt-nav{display:flex;gap:4px}
 #batterytray .bt-surface .bt-nav button{font-size:13px;gap:9px;flex:1;border-radius:10px;min-height:37px;padding:5px 9px;font-weight:500;white-space:nowrap}
 #batterytray .bt-surface .bt-nav button:hover{background:var(--group)}
 #batterytray .bt-surface .page{display:flex;flex-direction:column;flex:1;min-width:0}
-#batterytray .bt-surface .pagebody{flex:1;padding:19px 22px 15px;display:flex;flex-direction:column;gap:16px;min-width:0}
+#batterytray .bt-surface .pagebody{flex:1;padding:20px var(--gutter);display:flex;flex-direction:column;gap:20px;min-width:0}
 #batterytray .bt-surface .heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-#batterytray .bt-surface h2{font-size:21px;line-height:1.32;font-weight:650;letter-spacing:-.4px}
-#batterytray .bt-surface h3{font-size:13px;font-weight:600;line-height:1.5}
-#batterytray .bt-surface .sub{font-size:12px;color:var(--sub)}
-#batterytray .bt-surface .modes{display:flex;background:var(--group);border-radius:20px;padding:3px;gap:1px}
-#batterytray .bt-surface .modes button{padding:5px 10px;font-size:12px;color:var(--sub);border-radius:18px;gap:4px;min-height:26px}
+#batterytray .bt-surface h2{font-size:22px;line-height:1.32;font-weight:650;letter-spacing:-.4px}
+#batterytray .bt-surface h3{font-size:14px;font-weight:600;line-height:1.45}
+#batterytray .bt-surface .sub{font-size:13px;color:var(--sub)}
+#batterytray .bt-surface .modes{display:flex;background:var(--group);border-radius:12px;padding:4px;gap:0}
+#batterytray .bt-surface .modes button{padding:4px 12px;font-size:13px;color:var(--sub);border-radius:8px;gap:4px;min-height:28px}
 #batterytray .bt-surface .modes button[aria-pressed="true"]{background:var(--paper);box-shadow:0 1px 4px #0002;color:var(--tone);font-weight:600}
-#batterytray .bt-surface .grouphead{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:0 2px 8px;flex-wrap:wrap}
+#batterytray .bt-surface .grouphead{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap}
 #batterytray .bt-surface .grouphead h3{display:flex;align-items:center;gap:7px}
-#batterytray .bt-surface .block{background:var(--paper);border-radius:13px;padding:0 14px;box-shadow:0 1px 2px #00000008,0 0 0 1px var(--edge);min-width:0}
-#batterytray .bt-surface .row{display:flex;gap:10px;align-items:center;justify-content:space-between;min-height:46px;padding:8px 0;font-size:13px}
+#batterytray .bt-surface .block{background:var(--paper);border-radius:12px;padding:0 16px;min-width:0;color:var(--body-ink)}
+#batterytray .bt-surface .row{display:flex;gap:12px;align-items:center;justify-content:space-between;min-height:52px;padding:12px 0;font-size:14px}
 #batterytray .bt-surface .row+.row{border-top:1px solid var(--edge)}
-#batterytray .bt-surface .row .sub{display:block;margin-top:2px}
+#batterytray .bt-surface .row .sub{display:block;margin-top:4px}
 #batterytray .bt-surface .row .lead{display:flex;align-items:center;gap:9px;min-width:0}
 #batterytray .bt-surface .row .lead svg{color:var(--sub)}
 #batterytray .bt-surface .row>span{min-width:0}
@@ -90,30 +92,27 @@ input[type=text] {user-select:text}
 #batterytray .bt-surface .bt-switch:checked{background:var(--tone)}
 #batterytray .bt-surface .bt-switch:checked:before{left:17px;background:var(--on)}
 #batterytray .bt-surface :is(input,select):disabled{opacity:.5}
-#batterytray .bt-surface .bt-actions{display:flex;align-items:center;gap:9px;justify-content:flex-end;padding:12px 20px;border-top:1px solid var(--edge);font-size:13px;flex-wrap:wrap}
-#batterytray .bt-surface .bt-actions .diagnose{margin-right:auto;color:var(--sub)}
-#batterytray .bt-surface .bt-action{min-height:32px;min-width:68px;border-radius:9px;box-shadow:0 1px 3px #0000000d,0 0 0 1px var(--edge);background:var(--paper);padding:6px 14px;font-size:13px;font-weight:500}
-#batterytray .bt-surface .main-action{background:var(--tone);color:var(--on);box-shadow:0 2px 4px color-mix(in srgb,var(--tone) 18%,transparent);font-weight:600}
+#batterytray .bt-surface .bt-actions{display:flex;align-items:center;gap:8px;justify-content:flex-end;padding:12px var(--gutter,16px);border-top:1px solid var(--edge);font-size:13px;flex-wrap:wrap}
+#batterytray .bt-surface .bt-actions .diagnose{margin-right:auto;color:var(--sub);min-height:32px;border-radius:8px}
+#batterytray .bt-surface .bt-action{min-height:34px;min-width:72px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--edge);background:var(--paper);color:var(--body-ink);padding:6px 16px;font-size:13px;font-weight:500}
+#batterytray .bt-surface .main-action{background:var(--tone);color:var(--on);box-shadow:none;font-weight:600}
 #batterytray .bt-surface .link{color:var(--tone);font-size:13px;font-weight:550}
 #batterytray .bt-surface .taskline{display:flex;align-items:center;gap:10px;min-height:47px;padding:7px 14px;border-radius:14px;box-shadow:var(--shadow);font-size:12px;line-height:1.3;color:light-dark(#1e2733,#f9fbff);background:light-dark(#fafbff,#1d222a)}
 #batterytray .bt-surface .taskglyph{display:flex;align-items:center;gap:8px}
 #batterytray .bt-surface .message{display:flex;align-items:center;justify-content:center;gap:6px;padding:8px;color:var(--tone);background:var(--tint);font-size:12px;border-radius:10px}
 #batterytray .bt-surface .bt-notice{font-size:12px;color:var(--ok);display:flex;gap:4px;align-items:center}
 #batterytray .bt-surface{--shadow:0 2px 6px #0001,0 0 0 1px #7b808920;--round:18px}
-#batterytray .bt-surface .bt-stage{max-width:760px;margin:0 auto;padding:5px}
 #batterytray .bt-surface .preferences .sheet{min-height:536px}
-#batterytray .bt-surface .pagebody{padding:19px 23px 17px;gap:16px}
-#batterytray .bt-surface .thumb{height:60px}
 #batterytray .bt-surface .page .link,#batterytray .bt-surface .pick[aria-pressed=true],#batterytray .bt-surface .modes button[aria-pressed=true],#batterytray .bt-surface .bt-notice{color:var(--accent-ink)}
 #batterytray .bt-surface .pick[aria-pressed=true] .thumb,#batterytray .bt-surface .styles .pick[aria-pressed=true]{box-shadow:0 0 0 1.5px var(--canvas),0 0 0 3.5px var(--keyline)}
 #batterytray .bt-surface .taskline{display:inline-flex;min-height:38px;gap:10px;padding:7px 14px;border-radius:11px;flex:none;box-shadow:0 0 0 1px var(--edge)}
-#batterytray .bt-surface .trayrow{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:60px;font-size:13px;padding:9px 0;flex-wrap:wrap}
+#batterytray .bt-surface .trayrow{display:flex;align-items:center;gap:16px;min-height:60px;font-size:14px;padding:12px 0;flex-wrap:wrap}
 #batterytray .bt-surface .trayrow select{min-height:30px;max-width:100%}
 #batterytray .bt-surface .labelset{display:flex;gap:11px;align-items:center;font-size:12px}
 #batterytray .bt-surface .labelset button{font-size:12px;font-weight:550;gap:5px}
 #batterytray .bt-surface .wheel{width:15px;height:15px;display:inline-block;background:conic-gradient(#ff6a85,#f9ac35,#ffe577,#70d9ab,#34b8fa,#8173fd,#d37ade,#ff6a85);border-radius:50%;box-shadow:inset 0 0 0 1px #ffffff2b;position:relative}
 #batterytray .bt-surface .wheel:after{content:"";inset:4px;position:absolute;border-radius:inherit;background:var(--canvas)}
-#batterytray .bt-surface .editbox{background:var(--paper);border-radius:13px;display:flex;flex-direction:column;gap:9px;box-shadow:0 0 0 1px var(--edge);padding:10px 13px 11px}
+#batterytray .bt-surface .editbox{background:var(--paper);border-radius:12px;display:flex;flex-direction:column;gap:12px;padding:12px 16px}
 #batterytray .bt-surface .edittargets{display:flex;align-items:stretch;gap:4px}
 #batterytray .bt-surface .edittargets button{display:flex;min-height:28px;flex:1;gap:6px;font-size:12px;color:var(--sub);border-radius:8px}
 #batterytray .bt-surface .edittargets button[aria-pressed=true]{background:var(--group);box-shadow:inset 0 0 0 1px var(--keyline);color:var(--ink);font-weight:600}
@@ -134,27 +133,25 @@ input[type=text] {user-select:text}
 #batterytray .bt-surface .ranges input::-moz-range-thumb{height:13px;width:13px;border-radius:50%;border:2px solid white;background:var(--edited);box-shadow:0 1px 3px #0005}
 #batterytray .bt-surface .info{font-size:13px;line-height:1.7;color:var(--sub);padding:0 2px}
 #batterytray .bt-surface .info strong{color:var(--ink);font-weight:600}
-#batterytray .bt-surface .devicepreview{display:flex;align-items:center;padding:14px 0;gap:12px}
+#batterytray .bt-surface .devicepreview{display:flex;align-items:center;padding:16px 0;gap:12px}
 #batterytray .bt-surface .devicepreview>span{display:flex;flex-direction:column;gap:3px}
-#batterytray .bt-surface .bt-actions{flex-wrap:wrap}
 @container bt (max-width:654px){
- #batterytray .bt-surface .pagebody{padding:17px 16px}
- #batterytray .bt-surface .bt-actions{padding:12px 15px}
+ #batterytray .bt-surface .window{--gutter:16px}
+ #batterytray .bt-surface .pagebody{padding-block:16px;gap:16px}
  #batterytray .bt-surface .modes button{padding:5px 8px}
 }
 @container bt (max-width:553px){
  #batterytray .bt-surface .bt-notice:not(:empty){flex-basis:100%;order:3;justify-content:flex-end}
 }
 @container bt (max-width:445px){
- #batterytray .bt-surface .bt-stage{padding:3px}
- #batterytray .bt-surface .pagebody{padding:15px 13px}
+ #batterytray .bt-surface .window{--gutter:12px}
  #batterytray .bt-surface .trayrow .taskline{order:3;width:100%;justify-content:center}
  #batterytray .bt-surface .thumb{height:51px}
  #batterytray .bt-surface .styles .tick{right:3px;top:4px}
  #batterytray .bt-surface .modes button{padding:5px 7px}
  #batterytray .bt-surface .themes,#batterytray .bt-surface .styles{gap:8px}
  #batterytray .bt-surface .bt-action{min-width:58px;padding:6px 12px}
- #batterytray .bt-surface .block{padding:0 11px}
+ #batterytray .bt-surface .block{padding:0 12px}
  #batterytray .bt-surface .edittargets button{gap:4px}
  #batterytray .bt-surface .editbox{padding:10px}
  #batterytray .bt-surface .row{gap:6px}
@@ -164,31 +161,31 @@ input[type=text] {user-select:text}
  #batterytray .bt-surface .ranges input{height:15px}
  #batterytray .bt-surface .hex{font-size:16px}
 }
-#batterytray .bt-surface .topline{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 21px 0}
-#batterytray .bt-surface .tabs .bt-nav{background:var(--group);padding:3px;border-radius:11px}
-#batterytray .bt-surface .tabs .bt-nav button{min-height:30px;padding:4px 10px;border-radius:8px;gap:5px;color:var(--sub)}
+#batterytray .bt-surface .topline{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px var(--gutter) 0}
+@container bt (min-width:704px){
+ #batterytray .bt-surface .topline{display:grid;grid-template-columns:1fr auto 1fr}
+ #batterytray .bt-surface .topline .dismiss{justify-self:end}
+}
+#batterytray .bt-surface .tabs .bt-nav{background:var(--navigation);padding:4px;border-radius:12px}
+#batterytray .bt-surface .tabs .bt-nav button{min-height:32px;padding:4px 12px;border-radius:8px;gap:4px;color:var(--sub)}
 #batterytray .bt-surface .tabs .bt-nav button[aria-pressed="true"]{box-shadow:0 1px 4px #0002;background:var(--paper);color:var(--tone);font-weight:650}
 #batterytray .bt-surface .tabs .bt-nav button[aria-pressed=true]{color:var(--accent-ink)}
-#batterytray .bt-surface .bt-action.main-action,#batterytray .bt-surface .bt-switch:checked{box-shadow:0 1px 3px #0001,0 0 0 1px var(--keyline)}
-#batterytray .bt-surface .bt-stage{max-width:750px}
-#batterytray .bt-surface .window{min-height:561px}
-#batterytray .bt-surface .window .bt-actions{padding:12px 22px}
-#batterytray .bt-surface .thumb{height:58px}
-#batterytray .bt-surface .pagebody{gap:15px}
-#batterytray .bt-surface .device-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-#batterytray .bt-surface .device-grid label{display:flex;gap:14px;align-items:center;padding:18px 14px;background:var(--paper);border:1px solid var(--edge);border-radius:13px}
-#batterytray .bt-surface .device-grid .devsymbol{display:grid;place-items:center;flex:none;width:36px;height:36px;background:var(--tint);color:var(--accent-ink);border-radius:10px}
-#batterytray .bt-surface .device-grid label strong{display:block;font-size:14px;font-weight:600}
+#batterytray .bt-surface .bt-switch:checked{box-shadow:0 0 0 1px var(--keyline)}
+#batterytray .bt-surface .thumb{height:56px}
+#batterytray .bt-surface .device-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px;padding:0 16px;border-radius:12px;background:var(--paper);color:var(--body-ink)}
+#batterytray .bt-surface .device-grid label{display:flex;gap:12px;align-items:center;padding:16px 0}
+#batterytray .bt-surface .device-grid label:nth-child(n+3){border-top:1px solid var(--edge)}
+#batterytray .bt-surface .device-grid .devsymbol{display:grid;place-items:center;flex:none;width:24px;height:24px;color:var(--paper-sub)}
+#batterytray .bt-surface .device-grid label strong{display:block;font-size:14px;font-weight:600;margin-bottom:4px}
 #batterytray .bt-surface .device-grid input{margin-left:auto}
 #batterytray .bt-surface .device-grid .sub{overflow-wrap:anywhere}
-#batterytray .bt-surface .trayrow{justify-content:flex-start;gap:17px}
 #batterytray .bt-surface .trayrow select{margin-left:auto}
 #batterytray .bt-surface .trayrow .taskline{min-height:36px;border-radius:10px}
 #batterytray .bt-surface .customArea{display:flex;align-items:center;gap:12px}
-#batterytray .bt-surface .customArea button{font-size:12px}
+#batterytray .bt-surface .customArea button{font-size:13px;min-height:28px}
 #batterytray .bt-surface .customArea .sub{display:flex;align-items:center;gap:6px}
 #batterytray .bt-surface .customArea .link{display:inline-flex}
-#batterytray .bt-surface .pagesub{font-size:12px;color:var(--sub);display:flex;align-items:center;gap:7px}
+#batterytray .bt-surface .pagesub{font-size:13px;color:var(--sub)}
 #batterytray .bt-surface .ranges input{margin:0}
 #batterytray .bt-surface .bt-switch:checked:before{background:var(--on)}
 #batterytray .bt-surface .bt-switch:checked{background:var(--tone)}
@@ -203,11 +200,11 @@ input[type=text] {user-select:text}
 #batterytray .bt-surface .bt-stage .bt-nav button:not([aria-pressed=true]):hover{background:color-mix(in srgb,var(--navigation) 93%,var(--navtext))}
 #batterytray .bt-surface .bt-stage .bt-nav button[aria-pressed=true]{box-shadow:0 1px 4px #0002,0 0 0 1px var(--edge)}
 @container bt (max-width:550px){
- #batterytray .bt-surface .topline{flex-direction:column;align-items:stretch;padding:16px 15px 0}
+ #batterytray .bt-surface .topline{flex-direction:column;align-items:stretch}
  #batterytray .bt-surface .topline .bt-nav button{padding:5px 6px}
- #batterytray .bt-surface .window .bt-actions{padding:12px 15px}
- #batterytray .bt-surface .device-grid label{padding:12px 10px;align-items:center;gap:9px;flex-wrap:wrap}
- #batterytray .bt-surface .device-grid label>span:nth-child(2){order:3;width:100%}
+ #batterytray .bt-surface .device-grid{grid-template-columns:1fr;padding:0 12px}
+ #batterytray .bt-surface .device-grid label{padding:12px 0}
+ #batterytray .bt-surface .device-grid label+label{border-top:1px solid var(--edge)}
  #batterytray .bt-surface .trayrow{gap:10px}
  #batterytray .bt-surface .bt-stage .bt-nav button{padding:4px 6px;gap:4px}
 }
@@ -222,7 +219,7 @@ input[type=text] {user-select:text}
  #batterytray .bt-surface .trayrow select{min-height:44px}
 }
 #batterytray .bt-surface .tabs .bt-nav button[aria-pressed=true],#batterytray .bt-surface .modes button[aria-pressed=true],#batterytray .bt-surface .editline .link{color:var(--paper-ink)}
-#batterytray .bt-surface .styles .pick[aria-pressed=true],#batterytray .bt-surface .device-grid .devsymbol{color:var(--selected-ink)}
+#batterytray .bt-surface .styles .pick[aria-pressed=true]{color:var(--selected-ink)}
 #batterytray .bt-surface .block select,#batterytray .bt-surface .modes button:not([aria-pressed=true]),#batterytray .bt-surface .edittargets button[aria-pressed=true]{color:var(--select-ink)}
 #batterytray .bt-surface .ranges label,#batterytray .bt-surface .device-grid .sub,#batterytray .bt-surface .edittargets button{color:var(--ink)}
 #batterytray .bt-surface .bt-nav button[aria-pressed=true]{font-weight:650}
@@ -233,43 +230,52 @@ input[type=text] {user-select:text}
 #batterytray .bt-surface .bt-stage .tabs .bt-nav button[aria-pressed=true]{box-shadow:0 1px 4px #0002,inset 0 0 0 1px var(--navedge)}
 #batterytray .bt-surface .edittargets button:not([aria-pressed=true]):hover{background:var(--paper)}
 #batterytray .bt-surface [hidden]{display:none!important}
-#batterytray .workspace{
- --shadow:0 16px 44px -14px #10244c45,0 4px 12px -5px #14294d28;
- --line:color-mix(in srgb,var(--ink) 9%,transparent);
- --ok:var(--green-ink);
- --warn:var(--low-ink);
-}
+#batterytray .workspace{--line:color-mix(in srgb,var(--body-ink) 10%,transparent)}
 #batterytray .workspace :is(h2,h3,strong,b){font-weight:600}
-#batterytray .workspace .device-home{padding:14px 18px 12px;align-self:center}
-#batterytray .workspace .bar-title,#batterytray .workspace .bar-heading,#batterytray .workspace .window-end{display:flex;align-items:center;justify-content:space-between;gap:8px}
-#batterytray .workspace .bar-title{margin:0 -3px 0 -4px}
-#batterytray .workspace .bar-title .brand{font-size:14px;gap:5px;letter-spacing:-.2px}
+#batterytray .workspace .device-home{padding:12px 16px;align-self:center}
+#batterytray .workspace :is(.bar-title,.bar-heading,.window-end){display:flex;align-items:center;justify-content:space-between;gap:8px}
 #batterytray .workspace .tools{display:flex;align-items:center;gap:4px}
-#batterytray .workspace .tool{border-radius:9px;min-width:31px;min-height:31px;color:var(--sub)}
+#batterytray .workspace .tool{border-radius:8px;min-width:32px;min-height:32px;color:var(--sub)}
 #batterytray .workspace .tool:hover{color:var(--ink);background:var(--group)}
-#batterytray .workspace .bar-heading{margin:14px 0 15px;flex-wrap:wrap}
+#batterytray .workspace .bar-heading{margin:16px 0 12px;flex-wrap:wrap}
 #batterytray .workspace .bar-heading h2{font-size:22px;font-weight:650}
-#batterytray .workspace .lowest{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;line-height:1.45;padding:4px 9px;border-radius:18px;color:var(--status-ink);background:var(--status-bg)}
-#batterytray .workspace .roster{background:var(--paper);padding:0 15px;border-radius:14px;box-shadow:0 1px 3px #0c184109,inset 0 0 0 1px var(--line)}
-#batterytray .workspace .home-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:15px;align-items:center;padding:13px 0;min-height:70px}
-#batterytray .workspace .home-row+.home-row,#batterytray .workspace .fly-line+.fly-line .fly-row{border-top:1px solid var(--line)}
-#batterytray .workspace .cell{display:block;width:61.2px;height:27px}
-#batterytray .workspace .nameplate{display:flex;flex-direction:column;gap:3px;min-width:0}
-#batterytray .workspace .model{font-size:15px;line-height:1.35;letter-spacing:-.14px;overflow-wrap:anywhere;color:var(--body-ink)}
-#batterytray .workspace .detail{display:flex;align-items:center;flex-wrap:wrap;gap:5px;color:var(--paper-sub);font-size:12px}
-#batterytray .workspace .detail .state{display:inline-flex;align-items:center;gap:2px}
-#batterytray .workspace .detail .sep{opacity:.72}
-#batterytray .workspace .pen{color:var(--paper-sub)}
-#batterytray .workspace .pen:hover{color:var(--paper-ink);background:var(--tint)}
-#batterytray .workspace .name-field{background:var(--paper);color:var(--body-ink);border:1px solid var(--paper-ink);border-radius:7px;padding:5px 7px;width:100%;min-width:0;font-size:14px}
-#batterytray .workspace .home-row.renaming{grid-template-columns:minmax(0,1fr) auto;gap:7px}
-#batterytray .workspace .window-end{margin:10px -3px 0 1px;min-height:32px;color:var(--sub);font-size:12px;flex-wrap:wrap}
+#batterytray .workspace .connected-count{margin-right:auto;font-size:13px;color:var(--sub)}
+#batterytray .workspace .lowest{display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:600;padding:4px 8px;border-radius:8px;color:var(--status-ink);background:var(--status-bg)}
+#batterytray .workspace .roster{background:var(--paper);padding:0 12px;border-radius:12px}
+#batterytray .workspace .home-row{
+ display:grid;grid-template-columns:36px minmax(0,1fr) auto 56px;column-gap:8px;
+ align-items:center;padding:12px 0;min-height:72px;color:var(--body-ink)
+}
+#batterytray .workspace :is(.home-row+.home-row,.fly-line+.fly-line .fly-row){border-top:1px solid var(--line)}
+#batterytray .workspace .device-symbol{display:grid;place-items:center}
+#batterytray .workspace .device-symbol svg{max-width:100%;height:auto}
+#batterytray .workspace .offline :is(.model,.device-symbol){color:var(--paper-sub)}
+#batterytray .workspace button.nameplate{display:flex;flex-direction:column;align-items:start;text-align:left;gap:4px;min-width:0;border-radius:4px}
+#batterytray .workspace .device-name{display:flex;align-items:center;gap:4px;max-width:100%;color:var(--paper-sub)}
+#batterytray .workspace .nameplate[aria-expanded=false] .device-name svg{transform:rotate(90deg)}
+#batterytray .workspace .nameplate:is(:hover,[aria-expanded=true]) .device-name{color:var(--paper-ink)}
+#batterytray .workspace .model{font-size:15px;line-height:1.35;letter-spacing:-.14px;overflow-wrap:anywhere;color:var(--body-ink);text-wrap:balance}
+#batterytray .workspace .detail{display:flex;align-items:center;flex-wrap:wrap;gap:4px;color:var(--paper-sub);font-size:13px}
+#batterytray .workspace .detail .state{display:inline-flex;align-items:center;gap:4px}
+#batterytray .workspace .level{display:flex;align-items:center;justify-content:end;font-size:20px;line-height:1.25}
+#batterytray .workspace .details{
+ grid-column:2/-1;display:grid;grid-template-columns:auto minmax(0,1fr);
+ margin-top:12px;padding-top:12px;border-top:1px solid var(--line);
+ gap:8px 16px;font-size:13px;color:var(--paper-sub);overflow-wrap:anywhere
+}
+#batterytray .workspace .details strong{text-align:right;color:var(--body-ink)}
+#batterytray .workspace .home-row .tool{color:var(--paper-sub);min-width:28px}
+#batterytray .workspace .home-row .tool:hover{color:var(--selected-ink);background:var(--tint)}
+#batterytray .workspace .name-field{background:var(--paper);color:var(--body-ink);border:1px solid var(--paper-ink);border-radius:8px;padding:6px 8px;width:100%;min-width:0;font-size:14px}
+#batterytray .workspace .home-row.renaming{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+#batterytray .workspace .window-end{margin-top:12px;min-height:32px;color:var(--sub);font-size:13px;flex-wrap:wrap}
+#batterytray .workspace .window-end .tools{margin-left:auto;gap:8px}
 #batterytray .workspace .low{color:var(--low-ink)}
 #batterytray .workspace .charging{color:var(--paper-ink)}
 #batterytray .workspace .full{color:var(--green-ink)}
 #batterytray .workspace .flyout{display:grid;grid-template-columns:minmax(0,1fr) auto;background:var(--paper);color:var(--body-ink)}
 /* Keep the shortcut column aligned while painting one continuous device highlight. */
-#batterytray .workspace .fly-line{display:grid;grid-column:1/-1;grid-template-columns:subgrid;padding:0 17px}
+#batterytray .workspace .fly-line{display:grid;grid-column:1/-1;grid-template-columns:subgrid;padding:0 12px}
 #batterytray .workspace .fly-line:has(.fly-row):hover{background:var(--tint)}
 #batterytray .workspace .fly-row:hover{filter:none}
 #batterytray .workspace .fly-shortcuts{grid-area:1/2;display:flex;align-self:center;gap:2px;margin-left:8px}
@@ -277,14 +283,16 @@ input[type=text] {user-select:text}
 #batterytray .workspace .fly-shortcuts .tool:hover{background:var(--tint)}
 #batterytray .workspace .fly-row+.fly-shortcuts .tool:hover{background:transparent;color:var(--body-ink);filter:none}
 #batterytray .workspace .flyout button:focus-visible{outline:2px solid var(--paper-ink);outline-offset:-2px}
-#batterytray .workspace .fly-row{display:grid;align-items:center;grid-template-columns:42px minmax(0,1fr) auto;grid-template-rows:auto auto;gap:3px 11px;min-height:70px;padding:11px 0}
+#batterytray .workspace button.fly-row{display:grid;width:100%;text-align:left;align-items:center;grid-template-columns:40px minmax(0,1fr) auto;grid-template-rows:auto auto;gap:4px 8px;min-height:70px;padding:12px 0}
 #batterytray .workspace .face{grid-area:1/1/3/2;display:grid;place-items:center}
 #batterytray .workspace .fly-row .model{font-size:14px;grid-area:1/2/2/3;align-self:end}
-#batterytray .workspace .fly-row .percent{grid-area:1/3/2/4;display:flex;align-items:center;justify-content:end;gap:3px;align-self:end;font-size:15px;line-height:1.3}
-#batterytray .workspace .metadata{grid-area:2/2/3/4;display:flex;justify-content:space-between;align-self:start;align-items:baseline;flex-wrap:wrap;gap:2px 5px;color:var(--paper-sub);font-size:12px;line-height:1.45}
-#batterytray .workspace .estimate{text-align:right;margin-left:auto;white-space:nowrap}
-#batterytray .workspace .text-action{font-size:12.5px;min-height:30px;gap:6px;padding:4px 7px;border-radius:7px;font-weight:500;color:var(--paper-ink)}
-#batterytray .workspace .window-end .text-action{color:var(--accent-ink)}
+#batterytray .workspace .fly-row .percent{grid-area:1/3/2/4;display:flex;align-items:center;justify-content:end;gap:4px;align-self:end;font-size:16px;line-height:1.3}
+#batterytray .workspace .metadata{grid-area:2/2/3/4;display:flex;justify-content:space-between;align-self:start;align-items:baseline;flex-wrap:wrap;gap:4px 8px;color:var(--paper-sub);font-size:12.5px;line-height:1.45;overflow-wrap:anywhere}
+#batterytray .workspace .estimate{text-align:right;margin-left:auto}
+#batterytray .workspace .text-action{font-size:13px;min-height:32px;gap:4px;padding:4px 8px;border-radius:8px;font-weight:500;color:var(--paper-ink)}
+#batterytray .workspace .window-end .text-action{color:var(--sub)}
+#batterytray .workspace .window-end [data-op=refresh]{background:var(--tint);color:var(--selected-ink);font-weight:600;padding:4px 12px}
+#batterytray .workspace .window-end [data-op=refresh]:hover{background:var(--tint);filter:brightness(1.06)}
 #batterytray .workspace .text-action:hover{background:var(--group)}
 #batterytray .workspace .bar-heading .text-action{color:var(--accent-ink);margin-right:-5px}
 #batterytray .workspace .update-window .roster{color:var(--body-ink);overflow-wrap:anywhere}
@@ -307,21 +315,28 @@ input[type=text] {user-select:text}
  #batterytray .workspace .update-icon.reload svg{animation:bt-spin 1.4s linear infinite}
 }
 @keyframes bt-spin{to{transform:rotate(360deg)}}
-#batterytray .workspace .empty-list{display:grid;justify-items:center;gap:8px;padding:30px 0;color:var(--paper-sub);font-size:13px}
-@container bt (max-width:780px){
- #batterytray .workspace .home-row{gap:10px}
- #batterytray .workspace .roster{padding:0 12px}
- #batterytray .workspace .device-home{padding:12px 13px 10px}
- #batterytray .workspace .fly-line{padding:0 13px}
- #batterytray .workspace .fly-row{column-gap:8px}
+#batterytray .workspace .empty-list{display:grid;justify-items:center;gap:8px;padding:24px 0;color:var(--paper-sub);font-size:14px;text-align:center}
+#batterytray .workspace .empty-list>svg{color:var(--paper-ink)}
+#batterytray .workspace .empty-list .tools{flex-wrap:wrap;justify-content:center}
+@container bt (max-width:410px){
+#batterytray .workspace .device-home{padding:12px}
+#batterytray .workspace .home-row{grid-template-columns:32px minmax(0,1fr) auto 52px}
+#batterytray .workspace .home-row .tools{gap:0}
+#batterytray .workspace .level{font-size:17px}
+#batterytray .workspace .level svg{width:52px;height:auto}
+#batterytray .workspace .model{font-size:14px}
+#batterytray .workspace .detail{font-size:12px}
+#batterytray .workspace .bar-heading h2{font-size:20px}
+#batterytray .workspace :is(.connected-count,.lowest,.window-end){font-size:12px}
+#batterytray .workspace .window-end .tools{gap:4px}
+#batterytray .workspace button.fly-row{grid-template-columns:32px minmax(0,1fr) auto}
+#batterytray .workspace .face svg{max-width:32px;height:auto}
 }
-@container bt (max-width:380px){
- #batterytray .workspace .bar-heading h2{font-size:20px}
- #batterytray .workspace .fly-row{grid-template-columns:37px minmax(0,1fr) auto}
- #batterytray .workspace .face :is(img,svg){max-width:37px;height:auto}
- #batterytray .workspace .home-row{gap:9px}
- #batterytray .workspace .model{font-size:14px}
- #batterytray .workspace .roster{padding:0 10px}
+@container bt (max-width:360px){
+#batterytray .workspace .roster{padding:0 8px}
+#batterytray .workspace .details{grid-column:1/-1}
+#batterytray .workspace .fly-line{padding:0 8px}
+#batterytray .workspace .metadata{font-size:12px}
 }
 @media(pointer:coarse){
  #batterytray .workspace :is(.tool,.text-action,.context-options button){min-height:44px;min-width:44px}
@@ -381,15 +396,13 @@ input[type=text] {user-select:text}
 }
 /* The whole strip is interactive. The glass is inset, the hit targets are not. */
 #batterytray .bt-surface .styles[data-rail] {
-  isolation:isolate;gap:0;height:83px;border-radius:20px;
-  background:linear-gradient(165deg,#ffffff20,transparent 42%),var(--group);
-  box-shadow:inset 0 1px 2px #11295413,0 1px 0 #ffffff50
+  isolation:isolate;gap:0;height:80px;border-radius:16px;background:var(--group)
 }
 #batterytray .bt-surface .styles[data-rail]>button.pick[aria-pressed] {
-  border-radius:20px;background:none;box-shadow:none;padding:0;gap:4px;
-  color:var(--select-ink);font-size:12px;line-height:1.28;font-weight:500;white-space:nowrap
+  border-radius:12px;background:none;box-shadow:none;padding:0;gap:4px;
+  color:var(--select-ink);font-size:13px;line-height:1.28;font-weight:500;white-space:nowrap
 }
-#batterytray .bt-surface .styles .bt-lens {--curve:20px}
+#batterytray .bt-surface .styles .bt-lens {--curve:12px}
 #batterytray .bt-surface .styles .bt-lens .glass {background:var(--bt-base)}
 #batterytray .bt-surface .styles .bt-lens .face {color:var(--bt-icon-fg)}
 #batterytray .bt-surface .styles .bt-lens .rim {
@@ -400,27 +413,13 @@ input[type=text] {user-select:text}
 #batterytray .bt-surface .styles .bt-lens .rim:before {box-shadow:none}
 #batterytray .bt-surface .styles .bt-lens .rim:after {padding:1.5px}
 @container bt (max-width:540px) {
-  #batterytray .bt-surface .styles[data-rail]>button.pick[aria-pressed] {font-size:11px}
-}
-#batterytray .bt-surface .bt-actions .bt-action,
-
-#batterytray .bt-surface .bt-switch {
-  background-image:linear-gradient(168deg,#ffffff3b,transparent 51%,#ffffff0b)
-}
-#batterytray .bt-surface .bt-switch:before {
-  box-shadow:inset 0 1px 1px #ffffffc4,inset 0 -1px 2px #19377624,0 1px 3px #15234a38
-}
-#batterytray .bt-surface .bt-actions .bt-action {position:relative}
-#batterytray .bt-surface .bt-actions .bt-action:after {
-  content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
-  box-shadow:inset 0 1px 1px #ffffff82,inset 0 -1px 1.5px #132e5114;
-  background:radial-gradient(ellipse 54% 17% at 35% 1%,#ffffff73,transparent 92%)
+  #batterytray .bt-surface .styles[data-rail]>button.pick[aria-pressed] {font-size:12px}
 }
 /* Both rows share the three column centers of the device-icon strip. */
 #batterytray .bt-surface .window:has(.themes) {min-height:0}
 #batterytray .bt-surface section:has(> .themes) {container-type:inline-size}
 #batterytray .bt-surface .themes {
-  grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 0;padding:5px 0 2px
+  grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 0;padding:4px 0
 }
 #batterytray .bt-surface .themes .pick {
   padding-inline:clamp(5px,1.2cqw,7px);border-radius:11px
@@ -429,7 +428,7 @@ input[type=text] {user-select:text}
   display:flex;flex-direction:column;align-items:center;gap:6px;width:100%
 }
 #batterytray .bt-surface .theme-sample:after {
-  content:"";width:7px;height:7px;border-radius:50%;background:var(--chip)
+  content:"";width:8px;height:8px;border-radius:50%;background:var(--chip)
 }
 /* Fit the original 68% (max 88px) by 64% window without stretching it. */
 #batterytray .bt-surface .themes .theme-sample .thumb {
@@ -479,31 +478,15 @@ input[type=text] {user-select:text}
 #batterytray .bt-surface .sheet {box-shadow:none;border-radius:0}
 #batterytray .bt-surface :is(.device-home,.window).sheet {border-radius:16px}
 #batterytray .bt-surface .window.sheet {min-height:0}
-#batterytray .bt-surface .brand small {font-size:11px;font-weight:500;letter-spacing:0;color:var(--sub)}
+#batterytray .bt-surface .brand small {font-size:12px;font-weight:500;letter-spacing:0;color:var(--sub)}
 #batterytray .bt-surface .topline .dismiss {width:30px;height:30px;color:var(--sub);border-radius:8px}
 #batterytray .bt-surface .dismiss:hover {background:var(--group)}
 #batterytray .bt-surface .taskglyph {flex-wrap:wrap}
 #batterytray .bt-surface .trayrow .taskline {min-width:0;max-width:100%}
-#batterytray .bt-surface .device-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
 #batterytray .bt-surface .device-grid label>span:nth-child(2) {min-width:0}
 #batterytray .bt-surface .device-grid input {flex:none}
-#batterytray .workspace button.nameplate {align-items:start;text-align:left}
-#batterytray .workspace .details {grid-column:1/-1;display:grid;grid-template-columns:auto 1fr;
-  gap:5px 20px;font-size:12px;color:var(--paper-sub);overflow-wrap:anywhere}
-#batterytray .workspace .details strong {text-align:right;color:var(--body-ink)}
-#batterytray .workspace .level {display:flex;align-items:center;justify-content:center}
-#batterytray .workspace .roster .tools b {font-size:13px;color:var(--body-ink)}
-#batterytray .workspace button.fly-row {width:100%;text-align:left}
-#batterytray .workspace .home-row .model {max-width:100%}
-#batterytray .workspace .metadata .estimate {white-space:normal}
-#batterytray .workspace .empty-list {text-align:center}
 @container bt (max-width:550px){
-  #batterytray .bt-surface .topline .dismiss {position:absolute;right:14px;top:14px}
-}
-@container bt (max-width:380px){
-  #batterytray .bt-surface .device-grid {grid-template-columns:1fr}
-  #batterytray .workspace .home-row .tools {gap:1px}
-  #batterytray .workspace .home-row {gap:7px}
+  #batterytray .bt-surface .topline .dismiss {position:absolute;right:var(--gutter);top:14px}
 }
 
 /* On a short screen, scroll the natural-size sheet inside the viewport so
@@ -529,7 +512,7 @@ input[type=text] {user-select:text}
   min-height:0;overflow:auto;scrollbar-width:thin
 }
 #batterytray .resized .pagebody {
-  margin-inline:8px;padding-inline:clamp(6px,2cqw,15px)
+  margin-inline:8px;padding-inline:calc(var(--gutter) - 8px)
 }
 #batterytray .resized .roster {margin-bottom:auto}
 #batterytray .resized .update-notes {max-height:none;overflow:visible}

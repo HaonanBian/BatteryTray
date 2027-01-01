@@ -14,7 +14,7 @@ const devices = ['mouse','keyboard','headset','controller'].map((kind,i)=>({
  runtime:['约 1 小时 15 分钟充满','约 50 分钟充满','','约剩 2.5 小时'][i],
  details:[['连接方式','蓝牙'],['状态','已连接']]
 }));
-const state = { settings, devices, taskDark:true, failed:false, refreshed:'09:16:00', tab:0, version:'3.1.1' };
+const state = { settings, devices, taskDark:true, failed:false, refreshed:'09:16:00', tab:0, version:'3.1.2' };
 const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,736,740,780,1024];
 (async()=>{
  const b=await chromium.launch({channel:'msedge',headless:true});
@@ -121,6 +121,35 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   assert.equal(await p.locator('[data-key="poll"]').inputValue(),'45');
   await button('tab',2).click();
   assert.equal(await p.locator('[data-key="threshold"]').inputValue(),'17');
+  // A mouse has an extra action. It must not displace the reading or the edit button.
+  const mixed=[{...devices[0],name:'Razer Viper V3 Pro Wireless'},...devices.slice(1),
+    {...devices[0],id:'offline',connected:false,pct:96}];
+  let homes=0;
+  for(const width of [320,360,410,411,438,740]){
+   await resize(width);
+   for(const style of [0,1,2])for(const mode of [1,2]){
+    await open('home',{devices:mixed,settings:{...settings,style,mode}});
+    const aligned=await p.evaluate(()=>{
+     const box=e=>e.getBoundingClientRect();
+     const rows=[...document.querySelectorAll('.home-row')];
+     const column=(selector,key)=>rows.map(row=>box(row.querySelector(selector))[key]);
+     const straight=values=>Math.max(...values)-Math.min(...values)<1;
+     return straight(column('.level > *','right'))&&straight(column('.model','left'))&&
+       straight(column('[data-op=rename]','right'))&&rows.every(row=>{
+        const [symbol,name,tools,value]=[...row.children].map(box);
+        return symbol.right<=name.left&&name.right<=tools.left&&tools.right<=value.left&&
+          value.right<=box(row).right+1&&row.scrollWidth<=row.clientWidth+1;
+       });
+    });
+    assert(aligned,JSON.stringify({width,style,mode}));
+    assert.equal(await p.locator('.connected-count').innerText(),'4 个已连接');
+    assert.equal(await p.locator('.offline .state').innerText(),'未连接');
+    assert.equal((await p.locator('.offline .level').textContent()).trim(),'—');
+    assert.equal(await p.locator('.state.low svg,.state.charging svg,.state.full svg').count(),4);
+    homes++;
+   }
+  }
+  console.log(homes,'home layouts with mixed actions, states and aligned readings passed.');
   await resize(438);await open('home');await capture('home');
   assert.equal(await p.locator('.workspace .brand').innerText(),'BatteryTray');
   assert.equal(await p.locator('.workspace .brand small').count(),0);
@@ -132,7 +161,10 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   assert.equal(await p.locator('.workspace .brand small').innerText(),'试用版');
   assert.equal(await button('update').count(),0);
   await open('home');
+  assert.equal(await button('details').getAttribute('aria-expanded'),'false');
   await button('details').click();await p.locator('.details').waitFor();
+  assert.equal(await button('details').getAttribute('aria-expanded'),'true');
+  assert.equal(await button('details').getAttribute('title'),'收起设备详情');
   await button('rename').click();await p.locator('.name-field').fill('左手鼠标');
   await incoming({...state,cmd:'snapshot'});await p.keyboard.press('Enter');
   assert.deepEqual(await posted('rename'),{op:'rename',name:'左手鼠标',id:devices[0].id});
@@ -220,6 +252,8 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   assert.equal(await p.locator('.update-notes').innerText(),release.notes);
   console.log(layouts,'update layouts, actions, progress, polling, plain text and custom colors passed.');
   await resize(386);await open('panel');await capture('panel');
+  assert.equal(await p.locator('.estimate').last().innerText(),'电量偏低 · '+devices[3].runtime);
+  assert.equal(await p.locator('.percent.low svg[aria-hidden=true]').count(),1);
   const mouse={...devices[0],name:'Razer Viper V3 Pro Wireless',pct:82,charging:false,runtime:'正在收集电量数据…'};
   await open('panel',{devices:[mouse]});await capture('panel-single');
   const shortcut=op=>p.locator('.fly-shortcuts [data-op="'+op+'"]');

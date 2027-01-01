@@ -1,6 +1,6 @@
 # BatteryTray
 
-[中文说明](README.md) · [Download 3.1.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.1) · [Classic 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [Report a device issue](https://github.com/HaonanBian/BatteryTray/issues)
+[中文说明](README.md) · [Download 3.1.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.2) · [Classic 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [Report a device issue](https://github.com/HaonanBian/BatteryTray/issues)
 
 Click a Windows tray icon to check your wireless mouse, keyboard, Bluetooth headset and controller batteries. BatteryTray estimates time left and time to full from each device’s history. It alerts you at 20% by default.
 
@@ -8,17 +8,17 @@ Click a Windows tray icon to check your wireless mouse, keyboard, Bluetooth head
 
 ## Get started
 
-**[3.1.1](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.1) is available for Windows x64.** To upgrade from 2.x, 3.0.x or 3.1.0, right-click the tray icon and choose **检查更新** (Check for updates). Your device names, preferences and battery history carry over.
+**[3.1.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.2) is available for Windows x64.** To upgrade from 2.x, 3.0.x or 3.1.0, right-click the tray icon and choose **检查更新** (Check for updates). Your device names, preferences and battery history carry over.
 
 Drag any edge or corner to resize the main window, Settings or Check for updates. Refreshing battery levels or switching tabs keeps the size you chose. Windows return to their default size after the interface process exits.
 
-Version 3.1.1 reduces the installer from about 22.2 MiB to 10.5 MiB by sharing the app’s runtime. The uninstaller takes just 12 KiB. In-app updates also replace older uninstallers that exactly match an official installer in a registered installation.
+Version 3.1.2 keeps the smaller installer, which shares the app’s runtime, and improves the layout, information hierarchy and status cues across the main, Settings and update windows. The uninstaller takes just 12 KiB. In-app updates also replace older uninstallers that exactly match an official installer in a registered installation.
 
 The update window follows the main window’s theme and light or dark mode. You can keep a download running in the background and check its progress from the tray. The version number now appears in Settings and no longer appears in the main window title.
 
 About 10 seconds after the last window closes, BatteryTray releases its WebView2 processes. Battery polling and low battery alerts continue. Reopening a window loads the interface again.
 
-1. Choose the [installer](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.1/BatteryTray-Setup-3.1.1.exe), [standalone EXE](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.1/BatteryTray-3.1.1.exe) or [portable ZIP](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.1/BatteryTray-3.1.1-portable.zip).
+1. Choose the [installer](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.2/BatteryTray-Setup-3.1.2.exe), [standalone EXE](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.2/BatteryTray-3.1.2.exe) or [portable ZIP](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.2/BatteryTray-3.1.2-portable.zip).
 2. Click the battery icon near the clock. The first row has shortcuts to the main window and settings. Expand the tray if the icon is hidden.
 3. Choose a theme under **设置 → 外观**. Switch between a numeric battery and two ring styles. The new interface uses Microsoft Edge WebView2 and falls back to the classic window if the runtime cannot start.
 
