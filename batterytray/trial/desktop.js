@@ -82,9 +82,8 @@ function homeRow(d,i){
   button('rename',i,svg('edit',15),'tool pen',undefined,'修改'+kind+'名称');
  const desc='<span class="detail">'+kind+'<span class="sep">·</span><span class="state '+state+'">'+
   stateIcon(state)+text+'</span></span>';
- const numeric=s.style===2;
- const glyph=numeric?svg(g,26):icon(d,40,s.style,palette().invert);
- const value=numeric?battery(d,56):'<b class="'+state+'">'+amount(d)+'</b>';
+ const glyph=s.style===2?svg(g,26):icon(d,40,s.style,palette().invert);
+ const value='<b class="'+state+'">'+amount(d)+'</b>';
  const open=expanded.has(d.id);
  const details=open?'<div class="details">'+d.details.map(([k,v])=>
   '<span>'+escapeText(k)+'</span><strong>'+escapeText(v)+'</strong>').join('')+'</div>':'';
@@ -124,7 +123,6 @@ function updateWindow(state){
  const current='当前版本 '+escapeText(snapshot.version);
  const version=escapeText(state.version||'');
  const offer=phase==='available'||phase==='installFailed';
- const downloading=phase==='downloading'||phase==='retrying';
  const action=(key,text,cls='text-action')=>button('updateAction',key,text,cls);
  const close=text=>button('hide',0,text,'bt-action');
  const retry=action('check',svg('reload',14)+'重新检查');
@@ -156,12 +154,20 @@ function updateWindow(state){
    buttons=action('skip','跳过此版本')+close('稍后')+
     (automatic?action('install',phase==='available'?'下载更新':'重试',main):action('notes','前往下载页'+external,main));
    break;
-  case 'downloading':
   case 'retrying':
-   icon=phase==='retrying'?'reload':'download';
-   title=phase==='retrying'?'正在重试下载…':'正在下载 '+version;
-   detail=phase==='retrying'?'第 '+escapeText(state.attempt)+' 次下载失败，'+escapeText(reason):
-    '下载完成后，BatteryTray 将自动重启。';
+   if(state.operation==='check'){
+    title='检查更新失败，正在重试';
+    detail='正在尝试第 '+(state.attempt+1)+' 次检查。';
+    break;
+   }
+   title='下载失败，正在重试';
+   detail='正在尝试第 '+(state.attempt+1)+' 次下载。';
+   buttons=close('在后台继续');
+   break;
+  case 'downloading':
+   icon='download';
+   title='正在下载 '+version;
+   detail='下载完成后，BatteryTray 将自动重启。';
    extra='<div class="update-progress"><progress max="100" aria-label="下载进度"></progress><div><span></span><b></b></div></div>';
    buttons=close('在后台继续');
    break;

@@ -369,40 +369,53 @@ class AsusMouseController:
 
         empty = False
         received = False
+        unsupported = False
+        retry_battery = (self.product_id == PRODUCT_WIRELESS and
+                         packet[:3] == bytes((0, FAMILY_READ, SUB_BATTERY)))
         for _ in range(25):
             time.sleep(0.02)
             try:
                 answer = self._handle.read(self.packet_size, timeout_ms=50)
+                # Sometimes the 1A68 sends only FF AA. Give the real answer
+                # a full read interval, then retry just this battery query
+                # once within the original deadline.
+                if not answer and unsupported and retry_battery:
+                    retry_battery = False
+                    self._handle.write(packet)
             except OSError as exc:
                 raise AsusMouseError(f"{label}失败：{exc}") from exc
             if not answer:
                 continue
             received = True
             data = bytes(answer)
-            if len(data) < 3:
+            # Windows HIDAPI strips the zero report ID from unnumbered
+            # input. Restore it before matching and decoding the payload.
+            if (self.report_id == 0 and packet[1] == FAMILY_READ
+                    and len(data) == self.packet_size - 1
+                    and data[:2] in (packet[1:3], b"\xff\xaa")):
+                data = b"\x00" + data
+            if len(data) < 3 or data[0] not in (self.report_id, 0x00, 0x03):
                 continue
-            # The mouse answers with the report id, the command family and
-            # the sub command. An error is answered with FF AA instead.
-            if data[1] == 0xFF and data[2] == 0xAA:
-                raise AsusMouseError(f"{label}失败：这个固件不支持该命令")
+            if data[1:3] == b"\xff\xaa":
+                # The Keris 1A68 can send this just before a valid read
+                # reply. Keep waiting for reads, but fail writes immediately.
+                unsupported = True
+                if self.report_id != 0 or packet[1] != FAMILY_READ:
+                    break
+                continue
             if data[1] == 0 and data[2] == 0 and (
                     len(data) < 4 or data[3] == 0):
                 # The mouse is asleep or the receiver has no mouse behind
                 # it. It acknowledges with an empty report.
                 empty = True
                 continue
-            # The report id is not always the one that was sent: some
-            # firmwares answer on the collection without repeating it, so
-            # the command family and the sub command decide, and the
-            # report id is only checked when it is present.
             if data[1] != packet[1] or data[2] != packet[2]:
                 # A button/profile event or an answer to an older command.
                 continue
-            if data[0] != self.report_id and data[0] not in (0x00, 0x03):
-                # A report of a different collection.
-                continue
             return data
 
+        if unsupported:
+            raise AsusMouseError(f"{label}失败：这个固件不支持该命令")
         if empty:
             raise AsusMouseAsleep(f"{label}失败：鼠标没有响应")
         if received:
@@ -449,6 +462,8 @@ class AsusMouseController:
         if (len(answer) < 11 or answer[1] != FAMILY_READ
                 or answer[2] != SUB_BATTERY):
             raise AsusMouseError("读取电量失败：回答的不是电量命令")
+        if answer[5] > 100:
+            raise AsusMouseError("读取电量失败：电量超出百分比范围")
         return answer[5], answer[10] > 0
 
     # ------------------------------------------------------------------
@@ -856,6 +871,8 @@ class AsusDevice:
     polling_rate: int = 0
     # The DPI the mouse is set to. Zero when the mouse did not answer.
     dpi: int = 0
+    # Only live replies produce an AsusDevice. Expose that to diagnostics.
+    connected: bool = field(default=True, init=False)
 
 
 def read_devices() -> list[AsusDevice]:
@@ -868,6 +885,7 @@ def read_devices() -> list[AsusDevice]:
     """
     found: list[AsusDevice] = []
     seen: set[tuple[int, str]] = set()
+    answered_wireless: set[str] = set()
     _attempts.lines = []
 
     for dev in _candidate_interfaces():
@@ -880,6 +898,12 @@ def read_devices() -> list[AsusDevice]:
         if key in seen:
             continue
         seen.add(key)
+        # MI_02 is a fallback on the 1A68. Only skip it for the same
+        # receiver when MI_00 has already supplied a usable reading.
+        serial = dev.get("serial_number")
+        if (product_id == PRODUCT_WIRELESS and "mi_02&col03" in path_text
+                and serial in answered_wireless):
+            continue
         label = _interface_label(dev)
 
         try:
@@ -917,6 +941,8 @@ def read_devices() -> list[AsusDevice]:
                 hidsupport.record_probe(dev, "ASUS", "回复电量为 0，鼠标可能休眠")
                 _note(f"{label}: 电量报 0，鼠标可能在睡觉")
                 continue
+            if product_id == PRODUCT_WIRELESS and "mi_00" in path_text and serial:
+                answered_wireless.add(serial)
             hidsupport.record_probe(dev, "ASUS")
             _note(f"{label}: 电量={percent}")
 

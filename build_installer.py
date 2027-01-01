@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build_installer"
 DIST = ROOT / "release"
-VERSION = "3.1.2"
+VERSION = "3.1.3"
 
 APP_NAME = "BatteryTray"
 APP_EXE = "BatteryTray.exe"

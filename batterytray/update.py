@@ -79,8 +79,30 @@ class UpdateError(Exception):
     """Something went wrong while looking for an update."""
 
 
-class _RetryableError(Exception):
-    """A download attempt failed in a way that another one might fix."""
+class _RetryableError(UpdateError):
+    """A temporary failure that can be retried without user intervention."""
+
+
+_RETRYABLE_HTTP = (403, 408, 429, 500, 502, 503, 504)
+# Make the first three download attempts back to back, then give the
+# connection time to recover. The entries are delays before attempts 2–5.
+_DOWNLOAD_DELAYS = (0, 0, 10, 30)
+
+
+def retry_transient(operation, on_retry=None, *, delays=(2, 4)):
+    """Run on the worker thread. Only temporary failures consume retries."""
+    for attempt, delay in enumerate(delays, 1):
+        try:
+            return operation()
+        except _RetryableError as exc:
+            if on_retry is not None:
+                try:
+                    on_retry(attempt, str(exc))
+                except Exception:
+                    pass  # A closed progress window must not stop a download.
+            if delay:
+                time.sleep(delay)
+    return operation()
 
 
 @dataclass(frozen=True)
@@ -296,14 +318,15 @@ def fetch_latest(timeout: int = TIMEOUT) -> Release:
         finally:
             response.close()
     except wininet.HttpError as exc:
-        raise UpdateError(f"GitHub 返回了错误 {exc.code}") from exc
+        error = _RetryableError if exc.code in _RETRYABLE_HTTP else UpdateError
+        raise error(f"GitHub 返回了错误 {exc.code}") from exc
     except (wininet.UrlError, OSError) as exc:
-        raise UpdateError(f"连不上 GitHub：{exc}") from exc
+        raise _RetryableError(f"连不上 GitHub：{exc}") from exc
 
     try:
         payload = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise UpdateError("GitHub 的回答读不出来") from exc
+        raise _RetryableError("GitHub 的回答读不出来") from exc
     if not isinstance(payload, dict):
         raise UpdateError("GitHub 的回答不是预期的格式")
     return parse_release(payload)
@@ -356,7 +379,7 @@ def _looks_like_program(path: Path) -> bool:
 
 
 def download_file(url: str, target: Path, progress=None,
-                  timeout: int = 60, attempts: int = 3,
+                  timeout: int = 60, attempts: int = 1 + len(_DOWNLOAD_DELAYS),
                   on_retry=None) -> Path:
     """Downloads a file to the given path.
 
@@ -379,23 +402,13 @@ def download_file(url: str, target: Path, progress=None,
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    last_error = ""
-    for attempt in range(1, max(1, attempts) + 1):
-        try:
-            return _download_once(url, target, progress, timeout)
-        except _RetryableError as exc:
-            last_error = str(exc)
-            if attempt >= max(1, attempts):
-                break
-            if on_retry is not None:
-                try:
-                    on_retry(attempt, last_error)
-                except Exception:
-                    pass
-            # The connection needs a moment before it works again.
-            time.sleep(min(2 ** attempt, 8))
-
-    raise UpdateError(f"下载失败：{last_error}")
+    delays = (_DOWNLOAD_DELAYS[min(i, len(_DOWNLOAD_DELAYS) - 1)]
+              for i in range(attempts - 1))
+    try:
+        return retry_transient(lambda: _download_once(url, target, progress, timeout),
+                               on_retry, delays=delays)
+    except _RetryableError as exc:
+        raise UpdateError(f"下载失败：{exc}") from exc
 
 
 def _download_once(url: str, target: Path, progress, timeout: int) -> Path:
@@ -435,12 +448,15 @@ def _download_once(url: str, target: Path, progress, timeout: int) -> Path:
             response.close()
     except wininet.HttpError as exc:
         temporary_path.unlink(missing_ok=True)
-        if exc.code in (403, 429, 500, 502, 503, 504):
+        if exc.code in _RETRYABLE_HTTP:
             raise _RetryableError(f"服务器返回 {exc.code}") from exc
         raise UpdateError(f"下载失败：服务器返回 {exc.code}") from exc
-    except (wininet.UrlError, OSError) as exc:
+    except (wininet.UrlError, ConnectionError, TimeoutError) as exc:
         temporary_path.unlink(missing_ok=True)
         raise _RetryableError(str(exc)) from exc
+    except OSError as exc:
+        temporary_path.unlink(missing_ok=True)
+        raise UpdateError(f"保存文件失败：{exc}") from exc
 
     if total and read < total:
         temporary_path.unlink(missing_ok=True)
@@ -616,12 +632,16 @@ def apply_update(source: Path, target: Path | None = None) -> bool:
             "或到下载页面手动替换")
 
     backup = target.with_suffix(target.suffix + ".old")
-    script = _replace_script(target, source, backup, os.getpid())
     try:
+        script = _replace_script(target, source, backup, os.getpid())
         subprocess.Popen(["cmd.exe", "/c", str(script)], cwd=str(script.parent),
                          env=clean_environment(),
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError) as exc:
+        # A sharing violation can clear while the staged file stays intact.
+        # A successful launch must never be repeated.
+        if getattr(exc, "winerror", None) in (32, 33, 170):
+            raise _RetryableError(f"更新程序暂时被占用：{exc}") from exc
         raise UpdateError(f"无法启动更新程序：{exc}") from exc
     return True
 

@@ -82,8 +82,14 @@ def show_update_dialog(window):
         if dialog.winfo_exists():
             dialog.show_failed(reason)
 
+    def retry(attempt: int, reason: str):
+        """Shows that a transient check error is being retried."""
+        if dialog.winfo_exists():
+            dialog.show_check_retry(attempt, reason)
+
     def check_again():
-        app.check_update_async(on_result=found, on_error=failed)
+        app.check_update_async(on_result=found, on_error=failed,
+                               on_retry=retry)
 
     def skip(version):
         if hasattr(app, "skip_update_version"):
@@ -91,7 +97,7 @@ def show_update_dialog(window):
 
     dialog = UpdateDialog(window, window.family, window.dpi, on_install=install,
                           on_check=check_again, on_skip=skip)
-    app.check_update_async(on_result=found, on_error=failed)
+    check_again()
     return dialog
 
 

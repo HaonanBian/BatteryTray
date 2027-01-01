@@ -407,7 +407,15 @@ class DesktopWindow:
             if self._update_state is request:
                 self._set_update_state("checkFailed", reason=reason)
 
-        self.app.check_update_async(on_result=found, on_error=failed)
+        def retry(attempt, reason):
+            if self._update_state is request:
+                # Keep the same identity until this check finishes or is closed.
+                request.update(phase="retrying", operation="check",
+                               attempt=attempt, reason=reason)
+                self.send("updateState", updateState=request)
+
+        self.app.check_update_async(on_result=found, on_error=failed,
+                                    on_retry=retry)
 
     def _show_release(self, phase, reason=""):
         from ..release_notes import clean_notes
@@ -515,8 +523,9 @@ class DesktopWindow:
                 self._update_action(event.get("action"))
             elif op == "updateClosed" and event.get("openId") == self._update_open_id:
                 # A hidden download continues even if the idle host is retired.
-                if self._update_state and self._update_state["phase"] not in (
-                        "downloading", "retrying", "done"):
+                state = self._update_state
+                if state and (state.get("operation") == "check" or
+                              state["phase"] not in ("downloading", "retrying", "done")):
                     self._update_state = self._release = None
             elif op in ("rename", "mouse"):
                 device = next((d for d in self.app.visible()

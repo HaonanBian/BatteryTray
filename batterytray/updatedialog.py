@@ -176,6 +176,7 @@ class UpdateDialog(tk.Toplevel):
         self.release = None
         # The callback that downloads the release and puts it in place.
         self.on_install = on_install
+        self._retrying_download = False
         self.on_check = on_check
         self.on_skip = on_skip
 
@@ -414,6 +415,18 @@ class UpdateDialog(tk.Toplevel):
         self._hide_actions(keep_check=True)
         self._relayout()
 
+    def show_check_retry(self, attempt: int, reason: str) -> None:
+        """Says that a failed check will be tried again automatically."""
+        self.title_label.configure(text="检查更新失败，正在重试")
+        self.message_label.configure(
+            text=f"第 {attempt} 次检查未完成。{reason}")
+        self.version_label.configure(text="")
+        self.size_label.pack_forget()
+        self._draw_badge(WARNING, "down")
+        self._hide_notes()
+        self._hide_actions()
+        self._relayout()
+
     def _restore_actions(self) -> None:
         for widget in (self.install_button, self.check_button,
                        self.skip_button, self.setup_button):
@@ -512,8 +525,7 @@ class UpdateDialog(tk.Toplevel):
         self.check_button.set_enabled(False)
         self.skip_button.set_enabled(False)
         self.setup_button.pack_forget()
-        self.title_label.configure(text="正在下载更新…")
-        self.message_label.configure(text="请不要关闭程序，下载完成后会自动重启。")
+        self._show_downloading()
         self._draw_badge(ACCENT, "down")
         self.link_button.pack_forget()
         self.progress.pack(fill="x", pady=(self._s(12), 0))
@@ -523,8 +535,15 @@ class UpdateDialog(tk.Toplevel):
         self.on_install(self.release, self._on_progress, self._on_installed,
                         self._on_install_failed, self._on_retry)
 
+    def _show_downloading(self) -> None:
+        self._retrying_download = False
+        self.title_label.configure(text="正在下载更新…")
+        self.message_label.configure(text="请不要关闭程序，下载完成后会自动重启。")
+
     def _on_progress(self, read: int, total: int) -> None:
         """Shows how far the download got."""
+        if self._retrying_download:
+            self._show_downloading()
         if total:
             self._set_progress(read / total)
         else:
@@ -539,9 +558,9 @@ class UpdateDialog(tk.Toplevel):
         The connection to GitHub drops from time to time. Without this
         the app would look stuck while it waits for the next attempt.
         """
-        self.title_label.configure(text="网络不稳定，正在重试…")
-        self.message_label.configure(
-            text=f"第 {attempt} 次下载失败（{reason}），正在重试…")
+        self._retrying_download = True
+        self.title_label.configure(text="下载失败，正在重试")
+        self.message_label.configure(text=f"正在尝试第 {attempt + 1} 次下载。")
         # The bar goes back to the start, because the new attempt
         # starts over.
         self._set_progress(0.0)

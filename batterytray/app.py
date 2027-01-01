@@ -884,15 +884,20 @@ class TrayApp:
         if window is not None:
             window.set_update_available(False)
 
-    def check_update_async(self, on_result=None, on_error=None) -> None:
+    def check_update_async(self, on_result=None, on_error=None,
+                           on_retry=None) -> None:
         """Looks for a newer release without blocking the interface.
 
         The check runs in a thread, because it has to wait for GitHub.
         The answer is handed to the callbacks on the tkinter thread.
         """
+        def report_retry(attempt, reason):
+            if on_retry is not None:
+                self._post_to_window(on_retry, attempt, reason)
+
         def worker():
             try:
-                release = check_for_update()
+                release = update.retry_transient(check_for_update, report_retry)
             except UpdateError as exc:
                 if on_error is not None:
                     self._post_to_window(on_error, str(exc))
@@ -966,14 +971,16 @@ class TrayApp:
                 update.download_file(release.update_url, staged,
                                      progress=report_progress,
                                      on_retry=report_retry)
-                update.apply_update(staged, target)
-            except update.UpdateError as exc:
-                staged.unlink(missing_ok=True)
-                self._post_to_window(on_error, str(exc))
-                return
+                # If the helper is briefly locked, reuse the finished download.
+                update.retry_transient(lambda: update.apply_update(staged, target))
             except Exception as exc:  # noqa: BLE001 - never crash the app
-                staged.unlink(missing_ok=True)
-                self._post_to_window(on_error, f"更新失败：{exc}")
+                try:
+                    staged.unlink(missing_ok=True)
+                except OSError:
+                    pass  # Still report the original failure to the window.
+                if on_error is not None:
+                    reason = str(exc) if isinstance(exc, UpdateError) else f"更新失败：{exc}"
+                    self._post_to_window(on_error, reason)
                 return
             self._post_to_window(on_done)
             # The app has to close before the new file can take its place,

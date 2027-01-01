@@ -14,7 +14,7 @@ const devices = ['mouse','keyboard','headset','controller'].map((kind,i)=>({
  runtime:['约 1 小时 15 分钟充满','约 50 分钟充满','','约剩 2.5 小时'][i],
  details:[['连接方式','蓝牙'],['状态','已连接']]
 }));
-const state = { settings, devices, taskDark:true, failed:false, refreshed:'09:16:00', tab:0, version:'3.1.2' };
+const state = { settings, devices, taskDark:true, failed:false, refreshed:'09:16:00', tab:0, version:'3.1.3' };
 const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,736,740,780,1024];
 (async()=>{
  const b=await chromium.launch({channel:'msedge',headless:true});
@@ -136,12 +136,16 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
      const straight=values=>Math.max(...values)-Math.min(...values)<1;
      return straight(column('.level > *','right'))&&straight(column('.model','left'))&&
        straight(column('[data-op=rename]','right'))&&rows.every(row=>{
-        const [symbol,name,tools,value]=[...row.children].map(box);
+        const rect=selector=>box(row.querySelector(selector));
+        const symbol=rect('.device-symbol'),name=rect('.nameplate'),tools=rect('.tools'),value=rect('.level');
+        if(row.querySelector('.soft-battery,.battery-mark')||!row.querySelector('.device-symbol svg'))return false;
+        if(row.querySelector('.device-symbol').nextElementSibling!==row.querySelector('.nameplate'))return false;
         return symbol.right<=name.left&&name.right<=tools.left&&tools.right<=value.left&&
           value.right<=box(row).right+1&&row.scrollWidth<=row.clientWidth+1;
        });
     });
     assert(aligned,JSON.stringify({width,style,mode}));
+    assert.deepEqual(await p.locator('.home-row .level').allTextContents(),['48%','72%','100%','16%','—']);
     assert.equal(await p.locator('.connected-count').innerText(),'4 个已连接');
     assert.equal(await p.locator('.offline .state').innerText(),'未连接');
     assert.equal((await p.locator('.offline .level').textContent()).trim(),'—');
@@ -184,7 +188,8 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   const progress={phase:'downloading',version:release.version,percent:42,received:'4.9 MB',size:release.size};
   const phases=[{phase:'checking'},{phase:'current'},release,{phase:'checkFailed',reason:'无法连接到 GitHub，请检查网络后重试。'},
     progress,{phase:'retrying',version:release.version,attempt:1,reason:'连接超时'},
-    {...release,phase:'installFailed',reason:'下载中断，请重试。'},{phase:'done'}];
+    {...release,phase:'installFailed',reason:'下载中断，请重试。'},{phase:'done'},
+    {phase:'retrying',operation:'check',attempt:2,reason:'连接超时'}];
   let layouts=0;
   for(const width of [320,438]){
    await resize(width);
@@ -204,7 +209,7 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
        });
      });
      assert(fits,JSON.stringify({width,mode,theme,phase:updateState.phase}));
-     if(width===438&&theme===0)await capture('update-'+updateState.phase+'-'+(mode===1?'light':'dark'));
+     if(width===438&&theme===0)await capture('update-'+(updateState.operation||'')+updateState.phase+'-'+(mode===1?'light':'dark'));
      layouts++;
     }
    }
@@ -236,7 +241,18 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   await button('hide').first().focus();
   await changeUpdate(progress);
   assert(await p.locator('progress').evaluate(e=>e.value===42&&document.activeElement.dataset.op==='hide'));
-  await changeUpdate(phases[5]);assert.match(await p.locator('.update-summary').innerText(),/重试/);
+  for(const attempt of [1,2,3,4]){
+   await changeUpdate({...phases[5],attempt});
+   assert.equal(await p.locator('.update-summary strong').innerText(),'下载失败，正在重试');
+   assert((await p.locator('.update-detail').innerText()).includes('第 '+(attempt+1)+' 次下载'));
+   assert.equal(await p.locator('progress,[data-op=updateAction]').count(),0);
+  }
+  await changeUpdate(progress);
+  assert.equal(await p.locator('progress').evaluate(e=>e.value),42);
+  assert.doesNotMatch(await p.locator('.update-summary').innerText(),/重试/);
+  await changeUpdate(phases[8]);
+  assert.equal(await p.locator('.update-summary strong').innerText(),'检查更新失败，正在重试');
+  assert.equal(await p.locator('progress').count(),0);
   await changeUpdate(phases[6]);await updateAction('install');
   await changeUpdate(phases[7]);assert.equal(await p.locator('[data-op=updateAction]').count(),0);
   await changeUpdate({...release,automatic:false,setup:false,notes:''});
@@ -252,6 +268,7 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   assert.equal(await p.locator('.update-notes').innerText(),release.notes);
   console.log(layouts,'update layouts, actions, progress, polling, plain text and custom colors passed.');
   await resize(386);await open('panel');await capture('panel');
+  assert.equal(await p.locator('.fly-row .percent .soft-battery').count(),devices.length);
   assert.equal(await p.locator('.estimate').last().innerText(),'电量偏低 · '+devices[3].runtime);
   assert.equal(await p.locator('.percent.low svg[aria-hidden=true]').count(),1);
   const mouse={...devices[0],name:'Razer Viper V3 Pro Wireless',pct:82,charging:false,runtime:'正在收集电量数据…'};

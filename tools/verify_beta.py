@@ -36,6 +36,9 @@ from batterytray.trial.settings import DesktopConfig
     ("v3.1.2", "3.1.1", True),
     ("v3.1.2", "3.1.2", False),
     ("v3.1.1", "3.1.2", False),
+    ("v3.1.3", "3.1.2", True),
+    ("v3.1.3", "3.1.3", False),
+    ("v3.1.2", "3.1.3", False),
 ])
 def test_beta_update_order(latest, current, expected):
     assert update.is_newer(latest, current) is expected
@@ -596,3 +599,56 @@ def test_broken_active_host_pipe_still_falls_back(tray_window):
     tray_window._drain()
     assert tray_window.app.fallback
     assert tray_window._closing
+
+
+@pytest.mark.parametrize("recover", [True, False])
+def test_download_retries_immediately_then_waits(tmp_path, monkeypatch, recover):
+    events = []
+    response = Mock(length=4)
+    response.read.side_effect = [b"MZok", b""]
+    failures = [update.wininet.UrlError("offline")] * 4
+    connect = Mock(side_effect=failures + [response if recover else update.wininet.HttpError(503)])
+    monkeypatch.setattr(update.wininet, "open_url", connect)
+    monkeypatch.setattr(update, "time", Mock(sleep=lambda seconds: events.append(("wait", seconds))))
+    target = tmp_path / "BatteryTray.exe"
+
+    def download():
+        return update.download_file("https://example.invalid/program.exe", target,
+                                    on_retry=lambda n, reason: events.append(("retry", n)))
+
+    if recover:
+        assert download().read_bytes() == b"MZok"
+        response.close.assert_called_once()
+    else:
+        with pytest.raises(update.UpdateError, match="503"):
+            download()
+        assert not list(tmp_path.iterdir())
+    assert connect.call_count == 5
+    assert events == [("retry", 1), ("retry", 2), ("retry", 3), ("wait", 10),
+                      ("retry", 4), ("wait", 30)]
+
+
+def test_missing_download_does_not_retry(tmp_path, monkeypatch):
+    connect = Mock(side_effect=update.wininet.HttpError(404))
+    monkeypatch.setattr(update.wininet, "open_url", connect)
+    with pytest.raises(update.UpdateError, match="404"):
+        update.download_file("https://example.invalid/missing", tmp_path / "missing.exe")
+    connect.assert_called_once()
+    assert not list(tmp_path.iterdir())
+
+
+def test_retried_check_can_finish_but_closed_check_cannot(update_window):
+    window = update_window
+    callbacks = window.app.check_update_async.call_args.kwargs
+    callbacks["on_retry"](1, "连接中断")
+    state = latest_packet(window)["updateState"]
+    assert state["phase"] == "retrying" and state["operation"] == "check"
+    window._dispatch(window.host, dict(op="updateClosed", openId=window._update_open_id))
+    window.open_update_check()
+    callbacks["on_result"](None)
+    callbacks["on_retry"](2, "迟到的消息")
+    assert latest_packet(window)["updateState"]["phase"] == "checking"
+    current = window.app.check_update_async.call_args.kwargs
+    current["on_retry"](1, "连接中断")
+    current["on_result"](None)
+    assert latest_packet(window)["updateState"]["phase"] == "current"

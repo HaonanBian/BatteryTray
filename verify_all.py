@@ -659,12 +659,15 @@ def test_the_2ghz_receiver_offers_both_collections():
     assert not asusmouse._is_control_interface(vendor_buttons)
 
 
-def test_the_2ghz_mouse_is_tried_on_the_next_collection(monkeypatch):
+@pytest.mark.parametrize("silent,other_serial", [
+    (True, "A"), (False, "B"), (False, None),
+])
+def test_the_2ghz_mouse_is_tried_on_the_next_collection(
+        monkeypatch, silent, other_serial):
     """A collection that does not answer must not end the search.
 
-    The 2.4 GHz receiver exposes both collections, and only one of them
-    carries the commands. When the first one stays silent, the second
-    one has to be tried, or the mouse shows no battery.
+    Also keep probing a second receiver or a collection whose identity
+    is unknown, even after a successful MI_00 read.
     """
     plain = {
         "vendor_id": asusmouse.ASUS_VID,
@@ -674,8 +677,9 @@ def test_the_2ghz_mouse_is_tried_on_the_next_collection(monkeypatch):
         "usage_page": asusmouse.USAGE_PAGE_VENDOR,
         "usage": 1,
     }
+    plain["serial_number"] = "A"
     multiplexed = dict(
-        plain,
+        plain, serial_number=other_serial,
         usage_page=0xFFC1,
         path=b"\\\\?\\hid#vid_0b05&pid_1a68&mi_02&col03#7&2b0e9a1&0&0003",
     )
@@ -687,7 +691,7 @@ def test_the_2ghz_mouse_is_tried_on_the_next_collection(monkeypatch):
         def __init__(self, given, product_id, name, report_id=None):
             tried.append(given)
             self.name = name
-            self.silent = b"mi_00" in given
+            self.silent = silent and b"mi_00" in given
 
         def get_battery(self):
             if self.silent:
@@ -713,7 +717,117 @@ def test_the_2ghz_mouse_is_tried_on_the_next_collection(monkeypatch):
     found = asusmouse.read_devices()
 
     assert len(tried) == 2, "the second collection has to be tried"
-    assert found and found[0].percent == 72
+    assert [d.percent for d in found] == ([72] if silent else [72, 72])
+
+
+class _KerisHandle:
+    """Replay HIDAPI input reports only after the corresponding read request."""
+
+    def __init__(self, replies):
+        self.replies = iter(replies)
+        self.pending = []
+        self.writes = []
+        self.closed = False
+
+    def open_path(self, path):
+        self.path = path
+
+    def read(self, size, timeout_ms=0):
+        return self.pending.pop(0) if self.pending else []
+
+    def write(self, data):
+        self.writes.append(bytes(data))
+        self.pending = list(next(self.replies, ()))
+
+    def close(self):
+        self.closed = True
+
+
+def test_keris_aimpoint_24g_hidapi_reports(monkeypatch):
+    """Replay MI_00 on 0B05:1A68, including FF AA before valid replies."""
+    plain = dict(vendor_id=0x0B05, product_id=0x1A68, usage_page=0xFF01,
+                 usage=1, path=b"hid#vid_0b05&pid_1a68&mi_00#1", serial_number="A")
+    alternate = dict(plain, usage_page=0xFFC1,
+                     path=b"hid#vid_0b05&pid_1a68&mi_02&col03#2")
+    monkeypatch.setattr(hidsupport, "enumerate_interfaces",
+                        lambda vendor_id: [alternate, plain])
+    error = bytes.fromhex("ff aa") + bytes(62)
+    battery = bytes.fromhex("12 07 00 00 2d 02 14 58 10 01") + bytes(54)
+    rate = bytes.fromhex("12 04 00 00 ff ff ff ff ff ff ff ff 03 00 02") + bytes(49)
+    dpi = bytes.fromhex("12 04 02 00 07 00 07 00 0f 00 0f 00 1f 00 1f 00 "
+                        "3f 00 3f 00") + bytes(44)
+    handle = _KerisHandle([[error, battery], [error, rate], [dpi]])
+    monkeypatch.setattr(asusmouse.hid, "device", lambda: handle)
+    monkeypatch.setattr(asusmouse.time, "sleep", lambda _: None)
+
+    with hidsupport.capture_probes() as probes:
+        found = asusmouse.read_devices()
+
+    assert len(found) == 1
+    mouse = found[0]
+    assert (mouse.product_id, mouse.connection) == (0x1A68, "2.4G")
+    assert (mouse.percent, mouse.charging, mouse.connected) == (45, True, True)
+    assert (mouse.polling_rate, mouse.dpi) == (1000, 400)
+    assert handle.closed and handle.path == plain["path"]
+    assert [p.status for p in probes] == ["成功"]
+    assert [p[:4].hex() for p in handle.writes] == [
+        "00120700", "00120400", "00120402"]
+    assert all(len(p) == 65 for p in handle.writes)
+
+
+@pytest.mark.parametrize("report_id,prefix", [(0, ""), (0, "00"), (3, "03")])
+def test_keris_battery_report_framing(monkeypatch, report_id, prefix):
+    """Skip unrelated events and preserve the Omni report ID."""
+    size = 64 if report_id else 65
+    battery = bytes.fromhex(prefix + " 12 07 00 00 50 02 14 58 10 00")
+    reply = battery.ljust(size if prefix else 64, b"\x00")
+    event = bytes.fromhex("12 01 00 00 07 02 14 58 10 01") + bytes(54)
+    handle = _KerisHandle([[event, reply]])
+    monkeypatch.setattr(asusmouse.hid, "device", lambda: handle)
+    monkeypatch.setattr(asusmouse.time, "sleep", lambda _: None)
+    pid = asusmouse.PRODUCT_OMNI_RECEIVER if report_id else asusmouse.PRODUCT_WIRELESS
+    with asusmouse.AsusMouseController(b"hid", pid, "test") as controller:
+        assert controller.get_battery() == (80, False)
+    assert handle.writes == [bytes([report_id, 0x12, 0x07]) + bytes(size - 3)]
+
+
+@pytest.mark.parametrize("header,reason", [
+    ("ff aa", "不支持"),
+    ("12 07 00 00 ff 02 14 58 10 01", "超出百分比范围"),
+    ("05 12 07 00 00 50 02 14 58 10 01", "未收到匹配"),
+])
+def test_keris_rejects_invalid_battery_reports(monkeypatch, header, reason):
+    handle = _KerisHandle([[bytes.fromhex(header).ljust(64, b"\x00")]])
+    monkeypatch.setattr(asusmouse.hid, "device", lambda: handle)
+    monkeypatch.setattr(asusmouse.time, "sleep", lambda _: None)
+    with asusmouse.AsusMouseController(b"mi_00", 0x1A68, "test") as controller:
+        with pytest.raises(asusmouse.AsusMouseError, match=reason):
+            controller.get_battery()
+    assert len(handle.writes) == (2 if header == "ff aa" else 1)
+
+
+def test_keris_retries_a_lone_error_once_on_the_same_handle(monkeypatch):
+    error = bytes.fromhex("ff aa") + bytes(62)
+    battery = bytes.fromhex("12 07 00 00 4e 02 14 6a 10 01") + bytes(54)
+    handle = _KerisHandle([[error], [error, battery]])
+    monkeypatch.setattr(asusmouse.hid, "device", lambda: handle)
+    monkeypatch.setattr(asusmouse.time, "sleep", lambda _: None)
+    with asusmouse.AsusMouseController(b"mi_00", 0x1A68, "test") as controller:
+        assert controller.get_battery() == (78, True)
+    assert handle.writes == [bytes.fromhex("00 12 07") + bytes(62)] * 2
+
+
+def test_keris_rejected_write_never_saves_or_uses_late_reply(monkeypatch):
+    error = bytes.fromhex("00 ff aa") + bytes(62)
+    echo = bytes.fromhex("00 51 31") + bytes(62)
+    handle = _KerisHandle([[error, echo]])
+    monkeypatch.setattr(asusmouse.hid, "device", lambda: handle)
+    monkeypatch.setattr(asusmouse.time, "sleep", lambda _: None)
+    with asusmouse.AsusMouseController(b"mi_00", 0x1A68, "test") as controller:
+        with pytest.raises(asusmouse.AsusMouseError, match="不支持"):
+            controller.set_polling_rate(1000)
+    assert len(handle.writes) == 1
+    assert handle.pending == [echo]
 
 
 def test_the_asus_transport_skips_events_until_the_answer():

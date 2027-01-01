@@ -488,7 +488,7 @@ def build_report() -> str:
         lines += _hid_lines()
         lines += _section("3", "ASUS 鼠标控制接口",
                           "ASUS 鼠标走哪条 collection 才能读到电量，以及每次尝试的"
-                          "结果。2.4G 接收器上的固件不统一，所以两个候选都试。")
+                          "结果。2.4G 接收器优先查 MI_00，必要时再查备用接口。")
         lines += _asus_lines()
         lines += _section("4", "蓝牙栈",
                           "蓝牙设备节点、电量上报时间和各个时间戳。电量被清空的"
