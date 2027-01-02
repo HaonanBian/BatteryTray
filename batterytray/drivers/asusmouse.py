@@ -23,9 +23,8 @@ Two details bite every implementation:
   report the active profile, so switching the profile changes what the
   mouse returns.
 
-Only the USB connection can change settings. Over Bluetooth the mouse
-still reports its battery level, but it ignores the configuration
-commands.
+This module handles the HID transports. Keris Aimpoint Bluetooth
+settings use a separate, address-bound GATT transport in kerisble.
 
 References:
     seerge/g-helper              - the protocol implementation for
@@ -243,7 +242,8 @@ class AsusMouseSettings:
     dpi_stages: list[AsusDpiStage] = field(default_factory=list)
     polling_rate: int = 0
     active_profile: int = 1
-    active_dpi_stage: int = 1
+    # One-based when known. A failed profile read must not select stage 1.
+    active_dpi_stage: int = 0
     profile_count: int = PROFILE_COUNT
     battery: int = 0
     charging: bool = False
@@ -389,8 +389,8 @@ class AsusMouseController:
             received = True
             data = bytes(answer)
             # Windows HIDAPI strips the zero report ID from unnumbered
-            # input. Restore it before matching and decoding the payload.
-            if (self.report_id == 0 and packet[1] == FAMILY_READ
+            # input, including write/save acknowledgements and errors.
+            if (self.report_id == 0
                     and len(data) == self.packet_size - 1
                     and data[:2] in (packet[1:3], b"\xff\xaa")):
                 data = b"\x00" + data
@@ -402,6 +402,10 @@ class AsusMouseController:
                 unsupported = True
                 if self.report_id != 0 or packet[1] != FAMILY_READ:
                     break
+                continue
+            # Never continue a write on a short or cross-collection echo.
+            if packet[1] != FAMILY_READ and (
+                    data[0] != self.report_id or len(data) != self.packet_size):
                 continue
             if data[1] == 0 and data[2] == 0 and (
                     len(data) < 4 or data[3] == 0):
@@ -677,6 +681,9 @@ class AsusMouseController:
         if polling_rate is not None:
             self.set_polling_rate(polling_rate)
 
+        if not stages and dpi is not None:
+            # A single DPI targets the first stage and needs the same check.
+            stages = [AsusDpiStage(dpi, dpi)]
         if stages:
             for index, stage in enumerate(stages):
                 dpi_x = stage.dpi_x
@@ -689,9 +696,6 @@ class AsusMouseController:
                     dpi_x = dpi_y
                 self.set_dpi_stage(index + 1, dpi_x, dpi_y,
                                    stage.red, stage.green, stage.blue)
-        elif dpi is not None:
-            # Without a stage list the DPI goes into the first stage.
-            self.set_dpi_stage(1, dpi, dpi)
 
         settings = self.get_settings()
         if polling_rate is not None and settings.polling_rate != polling_rate:
@@ -701,15 +705,17 @@ class AsusMouseController:
         if stages:
             for index, stage in enumerate(stages):
                 if index >= len(settings.dpi_stages):
-                    break
+                    raise AsusMouseError(
+                        f"第 {index + 1} 档 DPI 写入后未能回读，请重新读取设置。")
                 actual = settings.dpi_stages[index]
                 # The write command carries one DPI value and the mouse
                 # applies it to both axes. Only the X value can be
                 # verified; the Y bytes are informational.
-                if actual.dpi_x != stage.dpi_x:
+                expected = stage.dpi_x or stage.dpi_y
+                if actual.dpi_x != expected:
                     raise AsusMouseError(
                         f"第 {index + 1} 档 DPI 写入后回读不一致："
-                        f"目标 {stage.dpi_x}，实际 {actual.dpi_x}")
+                        f"目标 {expected}，实际 {actual.dpi_x}")
         return settings
 
     def close(self) -> None:
@@ -960,7 +966,13 @@ def read_devices() -> list[AsusDevice]:
             except AsusMouseError:
                 stages = []
             if stages:
-                dpi = stages[0].dpi_x
+                # The first entry is a preset, not necessarily the one in use.
+                try:
+                    _, active = controller.get_profile()
+                except AsusMouseError:
+                    active = 0
+                if 1 <= active <= len(stages):
+                    dpi = stages[active - 1].dpi_x
 
             found.append(AsusDevice(
                 name=controller.name,
@@ -983,12 +995,16 @@ def open_mouse(product_id: int | None = None) -> AsusMouseController | None:
     ``product_id`` narrows the search to one device; without it the first
     mouse that responds to the configuration commands is used.
     """
-    errors: list[str] = []
-    for dev in _candidate_interfaces():
-        pid = dev["product_id"]
-        if product_id is not None and pid != product_id:
-            continue
+    candidates = _candidate_interfaces()
+    if product_id is not None:
+        candidates = [d for d in candidates if d["product_id"] == product_id]
+        if hidsupport.ambiguous_mouse_interfaces(candidates):
+            raise AsusMouseError("检测到多只同型号鼠标，请只连接要设置的鼠标后重试。")
 
+    asleep = None
+    errors: list[str] = []
+    for dev in candidates:
+        pid = dev["product_id"]
         try:
             controller = AsusMouseController(
                 dev.get("path", b""), pid,
@@ -999,15 +1015,22 @@ def open_mouse(product_id: int | None = None) -> AsusMouseController | None:
 
         try:
             controller.get_battery()
-        except AsusMouseAsleep:
+        except AsusMouseAsleep as exc:
             controller.close()
-            raise
+            if product_id is None:
+                raise
+            # Match read_devices: an empty reply on MI_00 need not mean
+            # the alternate collection of this receiver is asleep.
+            asleep = exc
+            continue
         except AsusMouseError as exc:
             errors.append(f"PID 0x{pid:04X}: {exc}")
             controller.close()
             continue
         return controller
 
+    if asleep is not None:
+        raise asleep
     if errors:
         raise AsusMouseError("找到鼠标但没有接口响应配置命令：\n"
                              + "\n".join(errors))

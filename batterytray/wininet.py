@@ -16,6 +16,7 @@ import ctypes
 import re
 from ctypes import wintypes
 
+
 class UrlError(Exception):
     """The connection could not be made; the caller may retry."""
 
@@ -23,9 +24,13 @@ class UrlError(Exception):
 class HttpError(Exception):
     """The server answered, but with an error status."""
 
-    def __init__(self, code: int):
+    def __init__(self, code: int, headers: dict[str, str] | None = None,
+                 body: bytes = b""):
         super().__init__(f"HTTP {code}")
         self.code = code
+        self.headers = {name.lower(): str(value).strip()
+                        for name, value in (headers or {}).items()}
+        self.body = body
 
 
 INTERNET_OPEN_TYPE_PRECONFIG = 0
@@ -36,11 +41,13 @@ INTERNET_FLAG_SECURE = 0x00800000
 
 HTTP_QUERY_STATUS_CODE = 19
 HTTP_QUERY_CONTENT_LENGTH = 5
+HTTP_QUERY_CUSTOM = 65535
 HTTP_QUERY_FLAG_NUMBER = 0x20000000
 
 INTERNET_OPTION_CONNECT_TIMEOUT = 2
 INTERNET_OPTION_RECEIVE_TIMEOUT = 6
 INTERNET_OPTION_SEND_TIMEOUT = 5
+INTERNET_OPTION_URL = 34
 
 DEFAULT_HTTPS_PORT = 443
 
@@ -54,18 +61,15 @@ class Response:
         self._request = request
         self.status = status
         self.length = length
+        self.url = _effective_url(request)
         self._closed = False
 
     def read(self, size: int = 65536) -> bytes:
-        buffer = ctypes.create_string_buffer(size)
-        read = wintypes.DWORD(0)
-        ok = _wininet.dll.InternetReadFile(self._request, buffer, size, ctypes.byref(read))
-        if not ok:
+        try:
+            return _read(self._request, size)
+        except UrlError:
             self.close()
-            raise UrlError(f"WinINet 读文件失败 {ctypes.get_last_error()}")
-        if read.value == 0:
-            return b""
-        return buffer.raw[: read.value]
+            raise
 
     def close(self) -> None:
         if self._closed:
@@ -116,6 +120,10 @@ class _WinInet:
                 wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p,
                 wintypes.DWORD]
             dll.InternetSetOptionW.restype = wintypes.BOOL
+            dll.InternetQueryOptionW.argtypes = [
+                wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p,
+                wintypes.LPDWORD]
+            dll.InternetQueryOptionW.restype = wintypes.BOOL
             dll.InternetCloseHandle.argtypes = [wintypes.HANDLE]
             dll.InternetCloseHandle.restype = wintypes.BOOL
             self._dll = dll
@@ -149,6 +157,50 @@ def _query_number(request, level: int) -> int:
                                    None):
         return int(value.value)
     return 0
+
+
+def _effective_url(request) -> str:
+    """The URL after redirects. An unknown destination must fail validation."""
+    value = ctypes.create_unicode_buffer(4096)
+    size = wintypes.DWORD(ctypes.sizeof(value))
+    if _wininet.dll.InternetQueryOptionW(request, INTERNET_OPTION_URL, value,
+                                         ctypes.byref(size)):
+        return value.value
+    return ""
+
+
+def _read(request, size: int) -> bytes:
+    buffer = ctypes.create_string_buffer(size)
+    read = wintypes.DWORD(0)
+    if not _wininet.dll.InternetReadFile(request, buffer, size, ctypes.byref(read)):
+        raise UrlError(f"WinINet 读文件失败 {ctypes.get_last_error()}")
+    return buffer.raw[:read.value]
+
+
+def _http_error(request, status: int) -> HttpError:
+    if status not in (403, 429):
+        return HttpError(status)
+    headers = {}
+    for name in ("x-ratelimit-remaining", "x-ratelimit-reset", "retry-after"):
+        # HTTP_QUERY_CUSTOM takes the header name and returns its value in place.
+        value = ctypes.create_unicode_buffer(name, 256)
+        size = wintypes.DWORD(ctypes.sizeof(value))
+        if _wininet.dll.HttpQueryInfoW(request, HTTP_QUERY_CUSTOM, value,
+                                       ctypes.byref(size), None):
+            headers[name] = value.value.strip()
+    body = b""
+    if (status == 403 and headers.get("x-ratelimit-remaining") != "0"
+            and not headers.get("retry-after")):
+        # Some secondary limits are only identified in GitHub's JSON message.
+        try:
+            while len(body) < 4096:
+                chunk = _read(request, 4096 - len(body))
+                if not chunk:
+                    break
+                body += chunk
+        except UrlError:
+            pass  # Keep the original HTTP status even if the body is unavailable.
+    return HttpError(status, headers, body)
 
 
 def open_url(url: str, headers: dict | None = None, timeout: int = 15) -> Response:
@@ -195,24 +247,21 @@ def open_url(url: str, headers: dict | None = None, timeout: int = 15) -> Respon
                                           for name, value in headers.items()) \
                     + "\r\n"
 
+            # The wide API requires an explicit length in UTF-16 code units.
+            header_length = len(header_text.encode("utf-16-le")) // 2 if header_text else 0
             sent = _wininet.dll.HttpSendRequestW(
-                request, header_text, -1 if header_text else 0, None, 0)
+                request, header_text, header_length, None, 0)
             if not sent:
-                code = ctypes.get_last_error()
-                _wininet.dll.InternetCloseHandle(request)
-                raise UrlError(f"WinINet 请求失败 {code}")
+                raise UrlError(f"WinINet 请求失败 {ctypes.get_last_error()}")
 
             status = _query_number(request, HTTP_QUERY_STATUS_CODE)
-            length = _query_number(request, HTTP_QUERY_CONTENT_LENGTH)
             if status >= 400:
-                _wininet.dll.InternetCloseHandle(request)
-                _wininet.dll.InternetCloseHandle(connect)
-                _wininet.dll.InternetCloseHandle(session)
-                raise HttpError(status)
+                raise _http_error(request, status)
 
+            length = _query_number(request, HTTP_QUERY_CONTENT_LENGTH)
             return Response(session, connect, request, status, length)
         except BaseException:
-            if request is not None:
+            if request:
                 _wininet.dll.InternetCloseHandle(request)
             _wininet.dll.InternetCloseHandle(connect)
             raise

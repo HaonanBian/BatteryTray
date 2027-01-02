@@ -3,12 +3,14 @@
 import io
 import json
 import threading
+from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
 
 from batterytray import __version__, update
 from batterytray.app import Device, TrayApp
+from batterytray.drivers import mouseadapter, mouseconfig
 from batterytray.trial import app as desktop
 from batterytray.trial.settings import DesktopConfig
 
@@ -39,6 +41,9 @@ from batterytray.trial.settings import DesktopConfig
     ("v3.1.3", "3.1.2", True),
     ("v3.1.3", "3.1.3", False),
     ("v3.1.2", "3.1.3", False),
+    ("v3.1.4", "3.1.3", True),
+    ("v3.1.4", "3.1.4", False),
+    ("v3.1.3", "3.1.4", False),
 ])
 def test_beta_update_order(latest, current, expected):
     assert update.is_newer(latest, current) is expected
@@ -366,16 +371,15 @@ def test_close_keeps_tk_alive_during_a_cross_thread_notification(tray_window):
     assert window._root is None
 
 
-def test_native_dialogs_share_root_and_keep_original_mouse_identity(tray_window, monkeypatch):
-    from batterytray import diagnosticdialog, mousesettingsdialog, window as classic
+def test_diagnostic_dialog_reuses_tk_root(tray_window, monkeypatch):
+    from batterytray import diagnosticdialog, window as classic
 
     root = Mock()
     tk = Mock(return_value=root)
     monkeypatch.setattr("tkinter.Tk", tk)
     monkeypatch.setattr(classic, "pick_font_family", lambda root: "test")
-    diagnostic, mouse = Mock(), Mock()
+    diagnostic = Mock()
     monkeypatch.setattr(diagnosticdialog, "DiagnosticDialog", diagnostic)
-    monkeypatch.setattr(mousesettingsdialog, "MouseSettingsDialog", mouse)
     window = tray_window
     window.diagnose()
     diagnostic.assert_called_once_with(root, "test", window.dpi)
@@ -383,15 +387,300 @@ def test_native_dialogs_share_root_and_keep_original_mouse_identity(tray_window,
     root.set_update_available(True)
     assert window.update_available and window.host is None
     diagnostic.return_value.winfo_exists.return_value = False
-    device = Device("Mouse", 79, kind="mouse", product_id=123, original_name="Original")
-    window.app.devices = [device]
+    window.diagnose()
+    assert diagnostic.call_count == 2
     window.show()
-    window._dispatch(window.host, {"op": "mouse", "id": TrayApp._icon_name(device)})
-    mouse.assert_called_once_with(root, "Original", 123, "test", window.dpi)
     tk.assert_called_once_with()
     window._disconnected(window.host)
     assert window.app.fallback
     root.destroy.assert_called_once_with()
+
+
+@pytest.fixture
+def mouse_window(tray_window, monkeypatch):
+    """Run a real mouse worker and message queue with a simulated adapter."""
+    window = tray_window
+    original = "ROG Keris Wireless Aimpoint（2.4G）"
+    window.app.config.set_custom_name(original, "我的鼠标")
+    window.app.devices = [Device(original, 79, kind="mouse", product_id=0x1A68, connection="2.4G")]
+    adapter = Mock(spec=mouseadapter.MouseAdapter, vendor="asus")
+    adapter.get_settings.return_value = mouseadapter.MouseSettings(
+        dpi=800, polling_rate=500, stages=[mouseconfig.DpiStage(n) for n in (400, 800, 1600, 3200)],
+        active_stage=1, supported_rates=(125, 250, 500, 1000), has_stages=True)
+    adapter.list_buttons.return_value = [
+        mouseadapter.ButtonMapping(0x1E4, 0x1E4, b"\xe4\x01", True, "后退键")]
+    adapter.button_name.return_value = "后退键"
+    adapter.function_options.return_value = {"默认值": ("default", 0, 0), "无操作": ("function", 0, 0)}
+    monkeypatch.setattr(mouseadapter, "open_mouse", Mock(return_value=adapter))
+    window.show()
+    yield window, adapter
+    if window.mouse:
+        worker = window.mouse.worker
+        window.destroy()
+        worker.join(2)
+        assert not worker.is_alive()
+
+
+def open_mouse_window(window):
+    device = window.app.devices[0]
+    window._dispatch(window.host, dict(op="mouse", id=TrayApp._icon_name(device)))
+    return latest_packet(window)
+
+
+def next_mouse_state(window):
+    # Wait only for the pending worker callback, just as the main loop does.
+    callback, args = window.pending.get(timeout=2)
+    callback(*args)
+    packet = latest_packet(window)
+    assert packet["cmd"] == "mouseState"
+    return packet["mouseState"]
+
+
+def mouse_action(window, action, **fields):
+    window._dispatch(window.host, dict(op="mouseAction", openId=window.mouse.open_id,
+                                       action=action, **fields))
+
+
+def mouse_draft(**overrides):
+    return dict(rate=250, stages=[400, 900, 1600, 3200], active=1, buttons=["无操作"]) | overrides
+
+
+def test_mouse_failure_retry_uses_original_identity_without_tk(mouse_window):
+    window, adapter = mouse_window
+    mouseadapter.open_mouse.side_effect = [None, mouseadapter.MouseSleeping(), adapter]
+    packet = open_mouse_window(window)
+    assert packet["cmd"] == "mouse" and packet["mouseState"]["phase"] == "loading"
+    assert packet["mouseState"]["name"] == "我的鼠标"
+    assert window._root is None and window.dialog is None
+    for message in ("配置接口", "休眠"):
+        state = next_mouse_state(window)
+        assert state["phase"] == "failed" and message in state["reason"]
+        assert "dpi" not in state and "rate" not in state
+        mouse_action(window, "apply", **mouse_draft())
+        mouse_action(window, "retry")
+        assert latest_packet(window)["mouseState"]["phase"] == "loading"
+    ready = next_mouse_state(window)
+    assert ready["phase"] == "ready" and ready["editable"]
+    assert (ready["dpi"], ready["rate"], ready["active"]) == (800, 500, 1)
+    assert open_mouse_window(window)["cmd"] == "focusMouse"
+    assert [c.args for c in mouseadapter.open_mouse.call_args_list] == [
+        (window.app.devices[0].original_name, 0x1A68)] * 3
+    adapter.apply_settings.assert_not_called()
+
+
+def test_mouse_closed_discards_queued_result_and_stale_actions(mouse_window):
+    window, adapter = mouse_window
+    old = open_mouse_window(window)["openId"]
+    worker = window.mouse.worker
+    publish, args = window.pending.get(timeout=2)
+    window._dispatch(window.host, dict(op="mouseClosed", openId=old))
+    worker.join(2)
+    assert window.mouse is None and not worker.is_alive()
+    adapter.close.assert_called_once()
+    new = open_mouse_window(window)
+    assert new["openId"] != old
+    publish(*args)
+    assert latest_packet(window) == new
+    assert next_mouse_state(window)["editable"]
+    for stale_id in (old, str(new["openId"]), float(new["openId"])):
+        window._dispatch(window.host, dict(op="mouseClosed", openId=stale_id))
+        window._dispatch(window.host, dict(op="mouseAction", action="factory", confirmed=True,
+                                           openId=stale_id))
+    assert window.mouse.open_id == new["openId"] and window.mouse.state["phase"] == "ready"
+    adapter.reset_to_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("read_only", [True, False])
+def test_mouse_read_only_or_partial_values_block_all_writes(mouse_window, read_only):
+    window, adapter = mouse_window
+    window.app.mouse_read_only = read_only
+    if not read_only:
+        adapter.get_settings.return_value = replace(adapter.get_settings.return_value, polling_rate=0)
+        adapter.list_buttons.side_effect = mouseadapter.MouseSettingsError("按键不可用")
+    open_mouse_window(window)
+    state = next_mouse_state(window)
+    assert not state["editable"] and state["dpi"] == 800
+    assert not state["defaultStages"]
+    assert state["readOnly"] is read_only and state["complete"] is read_only
+    if not read_only:
+        assert state["rate"] is None and not state["buttons"]
+    mouse_action(window, "apply", **mouse_draft())
+    for action in ("resetButtons", "factory"):
+        mouse_action(window, action, confirmed=True)
+    assert latest_packet(window)["mouseState"] == state
+    adapter.apply_settings.assert_not_called()
+    adapter.set_button.assert_not_called()
+    adapter.reset_all_buttons.assert_not_called()
+    adapter.reset_to_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("action,method", [("factory", "reset_to_factory"),
+                                           ("resetButtons", "reset_all_buttons")])
+def test_mouse_resets_require_explicit_confirmation_and_reread(mouse_window, action, method):
+    window, adapter = mouse_window
+    open_mouse_window(window)
+    ready = next_mouse_state(window)
+    mouse_action(window, action)
+    mouse_action(window, action, confirmed=1)
+    assert latest_packet(window)["mouseState"] == ready
+    mouse_action(window, action, confirmed=True)
+    assert latest_packet(window)["mouseState"]["phase"] == "writing"
+    mouse_action(window, action, confirmed=True)
+    assert next_mouse_state(window)["notice"]
+    getattr(adapter, method).assert_called_once_with()
+    assert adapter.get_settings.call_count == 2
+
+
+def test_mouse_apply_uses_reported_button_and_reads_back(mouse_window):
+    window, adapter = mouse_window
+    window.app.request_refresh = Mock()
+    open_mouse_window(window)
+    assert next_mouse_state(window)["editable"]
+    draft = mouse_draft()
+    stages = [mouseconfig.DpiStage(n) for n in draft["stages"]]
+    adapter.get_settings.return_value = replace(
+        adapter.get_settings.return_value, polling_rate=250, stages=stages, dpi=900)
+    adapter.list_buttons.return_value = [mouseadapter.ButtonMapping(0x1E4, 0, bytes(2), False, "无操作")]
+    mouse_action(window, "apply", **draft)
+    result = next_mouse_state(window)
+    assert (result["notice"], result["dpi"], result["rate"]) == ("已应用", 900, 250)
+    assert result["buttons"][0]["label"] == "无操作"
+    adapter.apply_settings.assert_called_once_with(dpi=None, polling_rate=250,
+                                                    stages=stages, active_stage=1)
+    adapter.set_button.assert_called_once_with(0x1E4, "function", 0, 0)
+    window.app.request_refresh.assert_called_once_with()
+
+
+@pytest.mark.parametrize("active", [-1, 1, 3])
+def test_mouse_reset_stage_draft_only_applies_changed_dpi(mouse_window, active):
+    window, adapter = mouse_window
+    original = adapter.get_settings.return_value
+    values = [450, 1200, 1800, 6400]
+    adapter.get_settings.return_value = replace(
+        original, active_stage=active, dpi=values[active] if active >= 0 else 0,
+        stages=[original.stage(n) for n in values])
+    open_mouse_window(window)
+    state = next_mouse_state(window)
+    assert state["defaultStages"] == [400, 800, 1600, 3200]
+    assert state["stages"] == values
+    mouse_action(window, "resetStages", confirmed=True)
+    assert latest_packet(window)["mouseState"] == state
+    adapter.apply_settings.assert_not_called()
+    adapter.get_settings.return_value = replace(
+        original, active_stage=active, dpi=state["defaultStages"][active] if active >= 0 else 0)
+    draft = dict(stages=state["defaultStages"], active=state["active"], rate=state["rate"],
+                 buttons=[b["label"] for b in state["buttons"]])
+    for _ in range(2):
+        mouse_action(window, "apply", **draft)
+        result = next_mouse_state(window)
+        assert result["notice"] == "已应用" and result["active"] == active
+        assert result["stages"] == draft["stages"]
+    adapter.apply_settings.assert_called_once_with(
+        dpi=None, polling_rate=None, stages=original.stages, active_stage=active)
+    adapter.set_button.assert_not_called()
+    adapter.reset_all_buttons.assert_not_called()
+    adapter.reset_to_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("count", [0, 3, 4])
+def test_mouse_stage_defaults_match_reported_layout(mouse_window, count):
+    window, adapter = mouse_window
+    original = adapter.get_settings.return_value
+    adapter.vendor = "razer"
+    adapter.get_settings.return_value = replace(
+        original, stages=original.stages[:count], has_stages=bool(count))
+    open_mouse_window(window)
+    state = next_mouse_state(window)
+    assert state["defaultStages"] == ([400, 800, 1600] if count == 3 else [])
+
+
+def test_mouse_stale_stage_readback_cannot_claim_success(mouse_window):
+    window, adapter = mouse_window
+    open_mouse_window(window)
+    next_mouse_state(window)
+    mouse_action(window, "apply", **mouse_draft(rate=500, buttons=["默认值"]))
+    result = next_mouse_state(window)
+    assert result["phase"] == "failed" and "回读" in result["reason"]
+    assert "notice" not in result
+    adapter.apply_settings.assert_called_once()
+
+
+@pytest.mark.parametrize("invalid", [
+    dict(rate=8000), dict(rate=500.0), dict(active=True), dict(active=2), dict(stages=[]),
+    dict(stages=[400, 999, 1600, 3200]), dict(buttons=[]), dict(buttons=["未知功能"])])
+def test_mouse_validates_entire_draft_before_writing(mouse_window, invalid):
+    window, adapter = mouse_window
+    open_mouse_window(window)
+    assert next_mouse_state(window)["editable"]
+    mouse_action(window, "apply", **mouse_draft(**invalid))
+    assert next_mouse_state(window)["phase"] == "failed"
+    adapter.apply_settings.assert_not_called()
+    adapter.set_button.assert_not_called()
+
+
+def test_mouse_connection_changed_blocks_write(mouse_window):
+    window, adapter = mouse_window
+    open_mouse_window(window)
+    assert next_mouse_state(window)["editable"]
+    window.app.devices[0].product_id = 0x1A66
+    mouse_action(window, "factory", confirmed=True)
+    assert latest_packet(window)["mouseState"]["phase"] == "failed"
+    adapter.reset_to_factory.assert_not_called()
+
+
+def test_offline_mouse_and_stale_click_cannot_open_settings(mouse_window, monkeypatch):
+    from batterytray.drivers import bluetooth
+
+    window, adapter = mouse_window
+    d = window.app.devices[0]
+    d.connected, d.percent = False, None
+    open_mouse_window(window)
+    assert window.mouse is None
+    d.connected, d.percent, d.bluetooth_container = True, 93, "link"
+    monkeypatch.setattr(bluetooth, "container_connected", lambda key: False)
+    open_mouse_window(window)
+    assert window.mouse is None
+    mouseadapter.open_mouse.assert_not_called()
+    adapter.get_settings.assert_not_called()
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_mouse_snapshot_retires_worker_and_forgets_dpi(mouse_window, hidden):
+    window, adapter = mouse_window
+    device = window.app.devices[0]
+    first = open_mouse_window(window)["openId"]
+    assert next_mouse_state(window)["editable"]
+    worker = window.mouse.worker
+    window._keris_detail[TrayApp._icon_name(device)] = 800
+    window.app.devices = [] if hidden else [replace(device, connected=False, percent=None)]
+    window.publish()
+    worker.join(2)
+    assert not worker.is_alive()
+    assert window.mouse.state["offline"] and window.mouse.state["connection"] == "未连接"
+    assert not window._keris_detail
+    assert "dpi" not in window.mouse.state
+    adapter.close.assert_called_once()
+    mouse_action(window, "retry")
+    mouse_action(window, "apply", **mouse_draft())
+    adapter.apply_settings.assert_not_called()
+    mouseadapter.open_mouse.assert_called_once()
+    window.app.devices = [device]
+    assert open_mouse_window(window)["openId"] != first
+    assert next_mouse_state(window)["editable"]
+    assert mouseadapter.open_mouse.call_count == 2
+
+
+def test_mouse_disconnect_discards_late_read(mouse_window):
+    window, adapter = mouse_window
+    open_mouse_window(window)
+    publish, args = window.pending.get(timeout=2)
+    window.app.devices = []
+    window.publish()
+    offline = window.mouse.state.copy()
+    publish(*args)
+    assert offline["offline"] and window.mouse.state == offline
+    mouse_action(window, "factory", confirmed=True)
+    adapter.reset_to_factory.assert_not_called()
 
 
 @pytest.fixture
@@ -455,6 +744,71 @@ def test_preview_cannot_open_or_act_on_updates(tray_window):
     tray_window._dispatch(tray_window.host, {"op": "update"})
     update_action(tray_window, "check")
     tray_window.app.check_update_async.assert_not_called()
+
+
+def test_check_failure_offers_only_official_page_and_a_fresh_check(update_window, monkeypatch):
+    window = update_window
+    link = Mock(return_value=True)
+    monkeypatch.setattr("webbrowser.open", link)
+    check = window.app.check_update_async
+    assert check.call_args.kwargs["refresh"] is False
+    check.call_args.kwargs["on_error"]("GitHub 已限流")
+    window._dispatch(window.host, dict(op="updateAction", action="releases", url="https://example.org"))
+    link.assert_called_once_with(update.RELEASES_PAGE_URL)
+    update_action(window, "install")
+    window.app.download_update_async.assert_not_called()
+    update_action(window, "check")
+    assert check.call_args.kwargs["refresh"] is True
+    check.call_args.kwargs["on_result"](None)
+    update_action(window, "releases")
+    link.assert_called_once()
+
+
+@pytest.mark.parametrize("filename", ["BatteryTray-Setup-4.0.0.exe", "BatteryTray-4.0.0-portable.zip"])
+def test_classic_update_never_installs_setup_or_zip(filename, monkeypatch):
+    from batterytray import updatedialog, window as classic
+
+    link = Mock(return_value=True)
+    monkeypatch.setattr("webbrowser.open", link)
+    release = update.parse_release(dict(tag_name="v4.0.0", html_url="https://example.test/release",
+                                        assets=[dict(name=filename, browser_download_url="https://example.test/file")]))
+    assert not release.update_url and release.asset_url
+    dialog = Mock(release=release)
+    dialog._download.side_effect = lambda: updatedialog.UpdateDialog._download(dialog)
+    updatedialog.UpdateDialog._install(dialog)
+    dialog.on_install.assert_not_called()
+    link.assert_called_once_with(release.url)
+    updatedialog.UpdateDialog.show_failed(dialog, "GitHub 已限流")
+    assert dialog.release is None
+    dialog._download()
+    link.assert_called_with(update.RELEASES_PAGE_URL)
+    parent = Mock()
+    factory = Mock(return_value=dialog)
+    monkeypatch.setattr(updatedialog, "UpdateDialog", factory)
+    classic.show_update_dialog(parent)
+    assert parent.app.check_update_async.call_args.kwargs["refresh"] is False
+    factory.call_args.kwargs["on_check"]()
+    assert parent.app.check_update_async.call_args.kwargs["refresh"] is True
+
+
+def test_skipped_version_checked_after_cached_release(tray_window, monkeypatch):
+    from batterytray import app as classic
+
+    app = tray_window.app
+    monkeypatch.setattr(classic, "threading", Mock())
+    monkeypatch.setattr(update, "_checker", update._ReleaseChecker())
+    get = Mock(side_effect=[update.Release("v4.0.0", "page"), update.Release("v4.0.1", "page")])
+    monkeypatch.setattr(update._checker, "_check", get)
+    result = Mock()
+    for skipped, refresh, expected in [("", False, "v4.0.0"), ("4.0.0", False, None),
+                                       ("v4.0.0", True, "v4.0.1")]:
+        app.config.skipped_version = skipped
+        app.check_update_async(on_result=result, refresh=refresh)
+        classic.threading.Thread.call_args.kwargs["target"]()
+        tray_window._drain()
+        found = result.call_args.args[0]
+        assert (found.version if found else None) == expected
+    assert get.call_count == 2
 
 
 def test_update_release_links_and_skip_stay_in_parent(update_window, monkeypatch):

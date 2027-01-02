@@ -1,8 +1,8 @@
 """Looks for a newer release of the app on GitHub.
 
 The app lives in a public GitHub repository, and every release is
-published there. This module asks the GitHub API for the latest release
-and compares its tag with the version of the running copy.
+published there. The GitHub API normally supplies the latest release.
+The public release page can also identify it when the API is unavailable.
 
 The module can also download the new version and put it in place of the
 running one. That is done in two steps, because a running program cannot
@@ -19,8 +19,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 
 from . import __version__, wininet
@@ -34,8 +38,11 @@ LATEST_RELEASE_URL = (
     f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest")
 
 # The page a user can open to see the releases.
-RELEASES_PAGE_URL = (
-    f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/latest")
+_RELEASES = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases"
+RELEASES_PAGE_URL = f"{_RELEASES}/latest"
+_VERSION_PATTERN = r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}"
+_CACHE_SECONDS = 300
+_MAX_COOLDOWN = 24 * 3600
 
 # How long to wait for the answer of GitHub, in seconds. The check runs in
 # the background, so a slow answer must not hold anything up.
@@ -136,7 +143,7 @@ class Release:
     @property
     def update_url(self) -> str:
         """The file the automatic update installs."""
-        return self.program_url or self.asset_url
+        return self.program_url
 
     @property
     def size_text(self) -> str:
@@ -299,11 +306,9 @@ def parse_release(payload: dict) -> Release:
     )
 
 
-def fetch_latest(timeout: int = TIMEOUT) -> Release:
-    """Asks GitHub for the latest release.
+def _fetch_api(timeout: int) -> Release:
+    """Keep transient retries for the API, except when GitHub says to wait."""
 
-    Raises :class:`UpdateError` when the answer cannot be used.
-    """
     try:
         response = wininet.open_url(
             LATEST_RELEASE_URL,
@@ -314,10 +319,14 @@ def fetch_latest(timeout: int = TIMEOUT) -> Release:
             timeout=timeout,
         )
         try:
+            if response.status != 200 or response.url != LATEST_RELEASE_URL:
+                raise UpdateError("无法确认 GitHub 接口地址")
             body = b"".join(iter(lambda: response.read(), b""))
         finally:
             response.close()
     except wininet.HttpError as exc:
+        if exc.code in (403, 429):
+            raise
         error = _RetryableError if exc.code in _RETRYABLE_HTTP else UpdateError
         raise error(f"GitHub 返回了错误 {exc.code}") from exc
     except (wininet.UrlError, OSError) as exc:
@@ -327,19 +336,196 @@ def fetch_latest(timeout: int = TIMEOUT) -> Release:
         payload = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise _RetryableError("GitHub 的回答读不出来") from exc
-    if not isinstance(payload, dict):
+    if not isinstance(payload, dict) or not isinstance(payload.get("tag_name"), str):
         raise UpdateError("GitHub 的回答不是预期的格式")
+    tag = payload["tag_name"]
+    if not re.fullmatch("v?" + _VERSION_PATTERN + r"(?:-beta\.[0-9]{1,9})?", tag):
+        raise UpdateError("GitHub 版本号无效")
+    # The API can also include a setup program, an archive and other tools.
+    # Only the matching single-file build may replace the running executable.
+    version = tag.removeprefix("v")
+    allowed = (f"BatteryTray-{version}.exe", f"BatteryTray-Setup-{version}.exe",
+               f"BatteryTray-{version}-portable.zip")
+    assets = payload.get("assets")
+    if isinstance(assets, list):
+        payload["assets"] = [
+            a for a in assets if isinstance(a, dict)
+            and a.get("name") in allowed and a.get("state", "uploaded") == "uploaded"
+            and a.get("browser_download_url") == f"{_RELEASES}/download/{tag}/{a['name']}"
+        ]
+    payload["html_url"] = f"{_RELEASES}/tag/{tag}"
     return parse_release(payload)
 
 
+class _AssetLinks(HTMLParser):
+    """Read only links from GitHub's attachment list, never the release notes."""
+
+    def __init__(self):
+        super().__init__()
+        self.links = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.links.add(dict(attrs).get("href"))
+
+
+def _fetch_page(timeout: int) -> Release:
+    headers = {"User-Agent": USER_AGENT, "Accept": "text/html"}
+    response = wininet.open_url(RELEASES_PAGE_URL, headers=headers, timeout=timeout)
+    try:
+        page = response.url
+        match = re.fullmatch(re.escape(_RELEASES) + f"/tag/v({_VERSION_PATTERN})", page)
+        if response.status != 200 or not match:
+            raise UpdateError("无法确认正式版标签")
+    finally:
+        response.close()
+
+    version = match[1]
+    tag = f"v{version}"
+    listing = f"{_RELEASES}/expanded_assets/{tag}"
+    response = wininet.open_url(listing, headers=headers, timeout=timeout)
+    try:
+        if response.status != 200 or response.url != listing:
+            raise UpdateError("无法确认发布附件来源")
+        body = bytearray()
+        while chunk := response.read():
+            body.extend(chunk)
+            if len(body) > 1024 * 1024:
+                raise UpdateError("发布附件列表过大")
+    finally:
+        response.close()
+
+    links = _AssetLinks()
+    links.feed(body.decode("utf-8"))
+    links.close()
+    name = f"BatteryTray-{version}.exe"
+    url = f"{_RELEASES}/download/{tag}/{name}"
+    if url not in links.links and url.removeprefix("https://github.com") not in links.links:
+        raise UpdateError("无法确认单文件更新包")
+    return Release(tag, page, asset_name=name, asset_url=url, program_name=name, program_url=url)
+
+
+def _retry_after(value: str, now: int) -> int:
+    """Retry-After can be a delay or a GMT date. The frozen app omits email."""
+    if re.fullmatch(r"[0-9]{1,10}", value):
+        return now + int(value)
+    try:
+        _, day, month, year, clock, zone = value.split()
+        if zone != "GMT":
+            return 0
+        months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+        hour, minute, second = map(int, clock.split(":"))
+        return int(datetime(int(year), months.index(month) + 1, int(day),
+                            hour, minute, second, tzinfo=timezone.utc).timestamp())
+    except (ValueError, OverflowError, OSError):
+        return 0
+
+
+def _limit_until(error: wininet.HttpError, now: int) -> int:
+    headers = error.headers
+    exhausted = headers.get("x-ratelimit-remaining") == "0"
+    retry = _retry_after(headers.get("retry-after", ""), now)
+    body = error.body.lower()
+    if (error.code != 429 and not exhausted and not retry
+            and b"rate limit exceeded" not in body and b"secondary rate limit" not in body):
+        return 0  # A plain 403 is not evidence of an exhausted quota.
+    reset = headers.get("x-ratelimit-reset", "")
+    if exhausted and re.fullmatch(r"[0-9]{1,10}", reset):
+        retry = max(retry, int(reset))
+    return min(retry, now + _MAX_COOLDOWN) if retry > now else now + 60
+
+
+class _ReleaseChecker:
+    """Share a single check between startup, the tray and the main window."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._pending = None
+        self._cached = None
+        self._expires = 0
+        self._until = 0
+
+    def fetch(self, timeout, refresh, on_retry):
+        with self._lock:
+            pending = self._pending
+            if pending is None:
+                if not refresh and self._cached and time.time() < self._expires:
+                    return self._cached
+                self._cached = None  # A failed refresh must not reuse an older success.
+                self._pending = request = Future()
+        if pending is not None:
+            return pending.result()
+
+        try:
+            release = self._check(timeout, on_retry)
+            self._cached = release
+            self._expires = time.time() + _CACHE_SECONDS
+            if self._until:
+                self._expires = min(self._expires, self._until)
+            request.set_result(release)
+            return release
+        except BaseException as exc:
+            request.set_exception(exc)
+            raise
+        finally:
+            with self._lock:
+                self._pending = None
+
+    def _check(self, timeout, on_retry):
+        # Only the deadline survives restart. Never trust a download URL from disk.
+        from .config import config_dir
+
+        path = Path(os.environ.get("LOCALAPPDATA") or config_dir().parent)
+        path = path / config_dir().name / "github-api-until"
+        now = int(time.time())
+        if not self._until:
+            try:
+                with path.open("rb") as handle:
+                    deadline = int(handle.read(32))
+                if now < deadline <= now + _MAX_COOLDOWN:
+                    self._until = deadline
+            except (ValueError, OSError):
+                pass
+        if now >= self._until:
+            self._until = 0
+            try:
+                return retry_transient(lambda: _fetch_api(timeout), on_retry)
+            except wininet.HttpError as exc:
+                self._until = _limit_until(exc, int(time.time()))
+                reason = "GitHub 接口拒绝访问（403）"
+                if self._until:
+                    try:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text(str(self._until), encoding="ascii")
+                    except OSError:
+                        pass  # Still respect the cooldown in this process.
+            except UpdateError as exc:
+                reason = str(exc)
+        if self._until:
+            resume = time.strftime("%H:%M:%S", time.localtime(self._until))
+            reason = f"GitHub 已限流，{resume} 后可重试"
+        try:
+            return _fetch_page(timeout)
+        except (wininet.HttpError, wininet.UrlError, OSError, UpdateError, ValueError) as exc:
+            raise UpdateError(f"{reason}。请查看发布页。") from exc
+
+
+_checker = _ReleaseChecker()
+
+
+def fetch_latest(timeout: int = TIMEOUT, *, refresh=False, on_retry=None) -> Release:
+    """Explicit refreshes bypass successful results but respect the API cooldown."""
+    return _checker.fetch(timeout, refresh, on_retry)
+
+
 def check_for_update(current: str = __version__,
-                     timeout: int = TIMEOUT) -> Release | None:
+                     timeout: int = TIMEOUT, **options) -> Release | None:
     """Looks for a newer release.
 
     Returns the newer release, or ``None`` when the app is already up to
     date. Raises :class:`UpdateError` when the check itself failed.
     """
-    release = fetch_latest(timeout=timeout)
+    release = fetch_latest(timeout=timeout, **options)
     if not is_newer(release.version, current):
         return None
     return release

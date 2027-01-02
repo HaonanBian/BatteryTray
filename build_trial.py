@@ -69,7 +69,7 @@ def assemble_page():
     HOST.mkdir(parents=True, exist_ok=True)
     icon = base64.b64encode((ROOT / "assets/batterytray.png").read_bytes()).decode()
     page = (UI / "index.html").read_text("utf-8")
-    for filename in ("ui.css", "settings.js", "motion.js", "desktop.js"):
+    for filename in ("ui.css", "settings.js", "motion.js", "mouse.js", "desktop.js"):
         page = page.replace("{{" + filename + "}}", (UI / filename).read_text("utf-8"))
     page = page.replace("{{icon}}", "data:image/png;base64," + icon)
     if len(page.encode("utf-8")) >= 2_000_000:

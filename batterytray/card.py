@@ -58,6 +58,7 @@ class DeviceCard(tk.Canvas):
         self._detail_rows: list[tuple[str, str]] = []
         self._hover = False
         self._product_id: int | None = None
+        self._address = ""
         self._has_config = False
         self._width = 0
         self._editor: tk.Entry | None = None
@@ -225,11 +226,11 @@ class DeviceCard(tk.Canvas):
     # ------------------------------------------------------------------
 
     def _open_configure(self, _event=None) -> None:
-        if self.on_configure is None:
+        if not self._has_config:
             return
         self.on_configure(self._original_name,
                           self._full_name or self.name_label.cget("text"),
-                          getattr(self, "_product_id", None))
+                          getattr(self, "_product_id", None), self._address)
 
     def _start_rename(self, _event=None) -> None:
         if self.on_rename is None or self._editor is not None:
@@ -303,8 +304,9 @@ class DeviceCard(tk.Canvas):
         self._connected = getattr(device, "connected", True)
         self._original_name = getattr(device, "original_name", device.name)
         self._product_id = getattr(device, "product_id", None)
+        self._address = getattr(device, "address", "")
         self._kind = getattr(device, "kind", "device")
-        self._has_config = self._kind == "mouse" and self.on_configure is not None
+        self._has_config = self._connected and self._kind == "mouse" and self.on_configure is not None
 
         self._full_name = device.name
         self.name_label.configure(text=device.name)

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -83,6 +84,20 @@ def verify():
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
+    messages = []
+    skipped = threading.Event()
+
+    def read_events():
+        for line in program.stdout:
+            event = json.loads(line)
+            messages.append(event)
+            if event == dict(op="updateAction", action="skip"):
+                skipped.set()
+            if event.get("op") == "fatal":
+                print("WebView2 error:", event.get("message"), flush=True)
+
+    reader = threading.Thread(target=read_events, daemon=True)
+    reader.start()
     devices = [device_row(Device("设备 " + kind, level, kind=kind)) for kind, level in
                zip(("mouse", "keyboard", "headset", "controller"), (48, 72, 100, 16))]
     cfg = DesktopConfig()
@@ -90,8 +105,10 @@ def verify():
 
     def step(cmd, titles, **fields):
         nonlocal open_id
-        if cmd in ("home", "settings", "panel", "update"):
+        if cmd in ("home", "settings", "panel", "update", "mouse"):
             open_id += 1
+        if cmd == "mouse":
+            fields["mouseState"]["openId"] = open_id
         message = dict(cmd=cmd, openId=open_id, settings=cfg.controls(), devices=devices, taskDark=True,
                        refreshed="12:00:00", failed=False, version=__version__, **fields)
         program.stdin.write(json.dumps(message) + "\n")
@@ -126,7 +143,10 @@ def verify():
         }
         """)
         step("panel", [])
-        windows = step("home", ["我的设备"])
+        # A press inside the popup must still reach its shortcut on reuse.
+        panel = step("panel", ["电量"])["电量"]
+        interact(panel, "(Find-TrialControl '主窗口').GetCurrentPattern($invoke).Invoke()")
+        windows = step("snapshot", ["我的设备"])
         interact(windows["我的设备"], "(Find-TrialControl '检查更新').GetCurrentPattern($invoke).Invoke()")
         # Simulate a result and a poll racing the initial WebView navigation.
         step("update", None, updateState=dict(phase="checking"))
@@ -135,16 +155,41 @@ def verify():
         windows = step("snapshot", both)
         dialog = windows["检查更新"]
         interact(dialog, "(Find-TrialControl '重新检查').GetCurrentPattern($invoke).Invoke()")
+        step("updateState", both, updateState=dict(phase="checkFailed", reason="GitHub 已限流，请查看发布页。"))
+        interact(dialog, "(Find-TrialControl '查看发布页').GetCurrentPattern($invoke).Invoke()")
+        interact(dialog, "(Find-TrialControl '重试').GetCurrentPattern($invoke).Invoke()")
         offer = dict(phase="available", version="3.0.3", notes="测试更新内容", automatic=True)
         step("updateState", both, updateState=offer)
         assert step("update", both, updateState=offer)["检查更新"] == dialog
         first_update = open_id
         interact(dialog, "(Find-TrialControl '跳过此版本').GetCurrentPattern($invoke).Invoke()")
+        # UI Automation invokes asynchronously. The real app dismisses the
+        # dialog only after reading this event from the host.
+        assert skipped.wait(5), messages
         step("dismissUpdate", ["我的设备"])
         windows = step("settings", ["我的设备", "设置"])
         choose_appearance(windows["设置"])
         cfg.theme, cfg.mode, cfg.style = 3, 1, 1
-        step("saved", ["我的设备"])
+        windows = step("saved", ["我的设备"])
+        # A failed read can finish before the new WebView is ready. The next
+        # battery poll must not replace the result or its retry action.
+        mouse_id = devices[0]["id"]
+        interact(windows["我的设备"], "(Find-TrialControl '鼠标板载设置').GetCurrentPattern($invoke).Invoke()")
+        target = dict(name="ROG KERIS WIRELESS AIMPOINT", connection="蓝牙连接")
+        step("mouse", None, mouseState=dict(target, phase="loading"))
+        first_mouse = open_id
+        failure = dict(target, phase="failed", reason="请唤醒鼠标后重试", openId=first_mouse)
+        step("mouseState", None, mouseState=failure)
+        both = ["我的设备", "鼠标设置"]
+        mouse = step("snapshot", both)["鼠标设置"]
+        interact(mouse, "(Find-TrialControl '重试').GetCurrentPattern($invoke).Invoke()")
+        win32gui.PostMessage(mouse, win32con.WM_CLOSE, 0, 0)
+        step("snapshot", ["我的设备"])
+        # Close the reopened window using the title bar instead of WM_CLOSE.
+        mouse = step("mouse", both, mouseState=dict(target, phase="loading"))["鼠标设置"]
+        second_mouse = open_id
+        interact(mouse, "(Find-TrialControl '关闭鼠标设置').GetCurrentPattern($invoke).Invoke()")
+        step("snapshot", ["我的设备"])
         step("panel", ["我的设备", "电量"])
         step("panel", ["我的设备"])
         devices.clear()
@@ -174,13 +219,18 @@ def verify():
             program.terminate()
             program.wait(5)
             raise
-        messages = [json.loads(line) for line in program.stdout]
+        reader.join(5)
+        assert not reader.is_alive()
     assert program.returncode == 0
     assert messages == [dict(op="update"), dict(op="updateAction", action="check"),
+                        dict(op="updateAction", action="releases"), dict(op="updateAction", action="check"),
                         dict(op="updateAction", action="skip"), dict(op="updateClosed", openId=first_update),
-                        dict(op="save", settings=cfg.controls()), dict(op="updateClosed", openId=second_update),
+                        dict(op="save", settings=cfg.controls()), dict(op="mouse", id=mouse_id),
+                        dict(op="mouseAction", action="retry", openId=first_mouse),
+                        dict(op="mouseClosed", openId=first_mouse), dict(op="mouseClosed", openId=second_mouse),
+                        dict(op="updateClosed", openId=second_update),
                         dict(op="idle", openId=open_id)], messages
-    print("Update check, retry, skip, background download, settings, panel, idle and shutdown OK.")
+    print("Updates, mouse settings and retry, settings, panel, idle and shutdown OK.")
 
 
 if __name__ == "__main__":

@@ -16,21 +16,17 @@ The dialog is opened from the mouse card in the main window.
 
 from __future__ import annotations
 
+import queue
 import threading
 import tkinter as tk
-from dataclasses import dataclass
+from dataclasses import replace
 from tkinter import font as tkfont
 
 from .dialog import prepare_dialog
 from .drivers import mouseadapter, mouseconfig
-from .drivers.mouseconfig import (
-    DpiStage,
-    MOUSE_BUTTON_IDS,
-    MouseAsleepError,
-    MouseConfigError,
-    MouseController,
-)
+from .drivers.mouseconfig import DpiStage
 from .dpi import scale_font, scale_pixels
+from .mouseui import default_stages, function_label, mouse_available, settings_complete
 from .widgets import (
     ACCENT,
     BG,
@@ -55,20 +51,6 @@ BUTTON_HOVER = "#333B43"
 # The DPI values the picker offers. The mouse accepts any value from 100 to
 # 35000, so the entry also accepts a typed number.
 DPI_PRESETS = (400, 800, 1600, 3200, 6400, 12800, 25600)
-
-
-@dataclass(frozen=True)
-class ButtonOption:
-    """One choice the button dropdown offers.
-
-    The kind decides how the choice is written to the mouse: a default
-    restores the factory behaviour, a code assigns the click of another
-    mouse button, and a function writes one of the other function ids.
-    """
-
-    kind: str
-    function_id: int = 0
-    code: int = 0
 
 
 def pick_font_family(root: tk.Misc) -> str:
@@ -170,25 +152,31 @@ class MouseSettingsDialog(tk.Toplevel):
     """The mouse configuration window."""
 
     def __init__(self, master: tk.Misc, device_name: str, product_id: int | None,
-                 family: str, dpi: float):
+                 family: str, dpi: float, *, address: str = ""):
         super().__init__(master)
         self.dpi = dpi
         self.family = family
         self.product_id = product_id
+        self.address = address
+        self._max_dpi = mouseadapter.asusmouse.MAX_DPI if address else mouseconfig.MAX_DPI
+        self._pending_buttons = {}
         # The name of the device, needed to pick the right driver when the
         # mouse is opened.
         self.device_name = device_name
         self.controller: mouseadapter.MouseAdapter | None = None
         self._settings: mouseadapter.MouseSettings | None = None
         self._busy = False
-        # Set when the dialog is closed while the mouse is still being read.
         self._closed = False
+        self._offline = False
+        self._ownership = threading.Lock()
+        self._pending = queue.SimpleQueue()
+        self._timer = None
         # The stage and button rows are rebuilt when the mouse answers.
-        self._stage_vars: list[tk.IntVar] = []
-        self._stage_rows: list[tk.Frame] = []
-        self._active_stage = 0
-        self._active_var = tk.IntVar(value=0)
+        self._stage_vars: list[tk.StringVar] = []
+        self._stage_controls: list[tk.Widget] = []
+        self._active_var = tk.IntVar(self, value=-1)
         self._button_rows: list[tuple[int, tk.Frame, tk.StringVar]] = []
+        self._button_controls: list[tk.Widget] = []
 
         self.title(f"鼠标设置 — {device_name}")
         self.configure(bg=BG)
@@ -201,6 +189,7 @@ class MouseSettingsDialog(tk.Toplevel):
         prepare_dialog(self, master)
 
         self._build()
+        self._set_busy(False)
         self.update_idletasks()
         self._centre()
         # The wheel is bound to the whole window, because the pointer may
@@ -209,7 +198,7 @@ class MouseSettingsDialog(tk.Toplevel):
         self.bind("<Button-4>", self._on_mousewheel)
         self.bind("<Button-5>", self._on_mousewheel)
         # Reading the mouse takes a moment, so it happens off the UI thread.
-        self.after(60, self._load_async)
+        self._timer = self.after(60, self._load_async)
 
     # ------------------------------------------------------------------
     # Layout
@@ -259,7 +248,7 @@ class MouseSettingsDialog(tk.Toplevel):
         # ---- Status line ----
         self.status_label = tk.Label(body, text="正在读取鼠标设置…", bg=BG,
                                      fg=FG_DIM, font=(self.family, self._f(8)),
-                                     anchor="w")
+                                     anchor="w", justify="left", wraplength=s(410))
         self.status_label.pack(fill="x")
 
         # ---- DPI ----
@@ -270,15 +259,17 @@ class MouseSettingsDialog(tk.Toplevel):
         dpi_row = tk.Frame(body, bg=BG)
         dpi_row.pack(fill="x", pady=(s(8), 0))
 
-        self.dpi_var = tk.IntVar(value=1600)
+        self.dpi_var = tk.StringVar(self)
         self.dpi_spin = tk.Spinbox(
-            dpi_row, from_=mouseconfig.MIN_DPI, to=mouseconfig.MAX_DPI,
+            dpi_row, from_=mouseconfig.MIN_DPI, to=self._max_dpi,
             increment=50, width=8, textvariable=self.dpi_var,
             bg=BG_FIELD, fg=FG, insertbackground=ACCENT, relief="flat", bd=0,
             highlightthickness=1, highlightbackground=BG_BORDER,
             highlightcolor=ACCENT, buttonbackground=BG_CARD,
             font=(self.family, self._f(10)))
         self.dpi_spin.pack(side="left")
+        self.dpi_var.set("未读取")
+        self._dpi_controls = [self.dpi_spin]
         # The spin box would change its number when the wheel turns, so
         # the wheel is used to scroll the page instead.
         self.dpi_spin.bind("<MouseWheel>", self._wheel_on_field)
@@ -286,7 +277,7 @@ class MouseSettingsDialog(tk.Toplevel):
         self.dpi_spin.bind("<Button-5>", self._wheel_on_field)
 
         tk.Label(dpi_row, text=f"范围 {mouseconfig.MIN_DPI}–"
-                               f"{mouseconfig.MAX_DPI}",
+                               f"{self._max_dpi}",
                  bg=BG, fg=FG_MUTED,
                  font=(self.family, self._f(8))).pack(side="left",
                                                         padx=(s(10), 0))
@@ -303,6 +294,7 @@ class MouseSettingsDialog(tk.Toplevel):
                             command=lambda v=value: self.dpi_var.set(v))
             btn.grid(row=index // 4, column=index % 4, sticky="w",
                      padx=(0, s(5)), pady=(0, s(4)))
+            self._dpi_controls.append(btn)
 
         # ---- Polling rate ----
         tk.Frame(body, bg="#232428", height=1).pack(fill="x", pady=s(12))
@@ -311,11 +303,8 @@ class MouseSettingsDialog(tk.Toplevel):
 
         poll_row = tk.Frame(body, bg=BG)
         poll_row.pack(fill="x", pady=(s(8), 0))
-        self.poll_var = tk.StringVar(value="1000 Hz")
-        # A plain OptionMenu keeps the dark theme; the ttk Combobox would need
-        # a full restyle of the dropdown list. OptionMenu accepts almost no
-        # options at construction, so everything is set afterwards.
-        self.poll_menu = tk.OptionMenu(poll_row, self.poll_var, ["1000 Hz"])
+        self.poll_var = tk.StringVar(self, value="未读取")
+        self.poll_menu = tk.Menubutton(poll_row, textvariable=self.poll_var)
         self.poll_menu.configure(
             bg=BG_FIELD, fg=FG, activebackground=BUTTON_HOVER,
             activeforeground=ACCENT, relief="flat", bd=0,
@@ -323,11 +312,11 @@ class MouseSettingsDialog(tk.Toplevel):
             highlightcolor=ACCENT, font=(self.family, self._f(9)),
             indicatoron=True, anchor="w")
         # The dropdown list needs its own menu to pick up the dark colours.
-        dropdown = tk.Menu(self.poll_menu, tearoff=0,
-                           bg=BG_FIELD, fg=FG, activebackground=BUTTON_HOVER,
-                           activeforeground=ACCENT, relief="flat", bd=0,
-                           font=(self.family, self._f(9)))
-        self.poll_menu["menu"] = dropdown
+        self._rates = tk.Menu(self.poll_menu, tearoff=0,
+                              bg=BG_FIELD, fg=FG, activebackground=BUTTON_HOVER,
+                              activeforeground=ACCENT, relief="flat", bd=0,
+                              font=(self.family, self._f(9)))
+        self.poll_menu["menu"] = self._rates
         self.poll_menu.pack(side="left")
         self.poll_hint = tk.Label(poll_row, text="", bg=BG, fg=FG_MUTED,
                                   font=(self.family, self._f(8)))
@@ -339,34 +328,32 @@ class MouseSettingsDialog(tk.Toplevel):
         stages_header.pack(fill="x")
         tk.Label(stages_header, text="DPI 挡位", bg=BG, fg=FG,
                  font=(self.family, self._f(10), "bold")).pack(side="left")
-        tk.Label(stages_header,
-                 text=f"鼠标上的 DPI 键最多 {mouseconfig.MAX_DPI_STAGES} 档",
-                 bg=BG, fg=FG_MUTED,
-                 font=(self.family, self._f(8))).pack(side="left",
-                                                        padx=(s(10), 0))
+        self.reset_stages_button = tk.Button(
+            stages_header, text="重置", bg=BUTTON_BG, fg=FG,
+            activebackground=BUTTON_HOVER, activeforeground=ACCENT,
+            relief="flat", bd=0, cursor="hand2", font=(self.family, self._f(8)),
+            command=self._reset_stages)
+        self.reset_stages_button.pack(side="right")
+        self.stage_hint = tk.Label(stages_header, bg=BG, fg=FG_MUTED,
+                                   font=(self.family, self._f(8)))
+        self.stage_hint.pack(side="left", padx=(s(10), 0))
 
         self.stages_box = tk.Frame(body, bg=BG_CARD)
         self.stages_box.pack(fill="x", pady=(s(8), 0))
-        self.stages_placeholder = tk.Label(
-            self.stages_box, text="读取中…", bg=BG_CARD, fg=FG_MUTED,
-            font=(self.family, self._f(8)))
-        self.stages_placeholder.pack(pady=s(8))
+        self._fill_stages([], "读取中…")
 
         # ---- Button mapping ----
         tk.Frame(body, bg="#232428", height=1).pack(fill="x", pady=s(12))
         tk.Label(body, text="按键映射", bg=BG, fg=FG,
                  font=(self.family, self._f(10), "bold")).pack(anchor="w")
-        tk.Label(body, text="鼠标自带的按键，在下面改成别的功能",
+        tk.Label(body, text="选择按键功能后立即写入鼠标",
                  bg=BG, fg=FG_MUTED,
                  font=(self.family, self._f(8))).pack(anchor="w",
                                                         pady=(s(2), 0))
 
         self.buttons_box = tk.Frame(body, bg=BG_CARD)
         self.buttons_box.pack(fill="x", pady=(s(8), 0))
-        self.buttons_placeholder = tk.Label(
-            self.buttons_box, text="读取中…", bg=BG_CARD, fg=FG_MUTED,
-            font=(self.family, self._f(8)))
-        self.buttons_placeholder.pack(pady=s(8))
+        self._fill_buttons([], "读取中…")
 
         # ---- Buttons ----
         # They sit in the second row of the window, so they keep their
@@ -391,6 +378,11 @@ class MouseSettingsDialog(tk.Toplevel):
                                        font=(self.family, self._f(9), "bold"),
                                        command=self._apply)
         self.apply_button.pack(side="right", padx=(0, s(8)))
+        self.retry_button = tk.Button(
+            buttons, text="重新读取", bg=BUTTON_BG, fg=FG,
+            activebackground=BUTTON_HOVER, activeforeground=ACCENT,
+            relief="flat", bd=0, cursor="hand2",
+            font=(self.family, self._f(9)), command=self._load_async)
 
         # The factory reset sits on the left, away from the buttons the
         # user presses by accident.
@@ -428,6 +420,7 @@ class MouseSettingsDialog(tk.Toplevel):
     def _on_canvas_configure(self, event) -> None:
         """Lets the rows use the full width of the window."""
         self.canvas.itemconfigure(self._body_id, width=event.width)
+        self.status_label.configure(wraplength=max(1, event.width - self._scale(8)))
         self._update_scrollbar()
 
     def _update_scrollbar(self) -> None:
@@ -505,159 +498,232 @@ class MouseSettingsDialog(tk.Toplevel):
         """Updates the status line."""
         self.status_label.configure(text=text, fg=color)
 
+    def _can_write(self) -> bool:
+        return (not self._closed and not self._offline and not self._busy and self.controller is not None
+                and self._settings is not None
+                and settings_complete(self._settings, self.controller.vendor))
+
     def _set_busy(self, busy: bool) -> None:
-        """Enables or disables the buttons while the mouse is talked to."""
+        """Keep all write controls disabled until the device has answered."""
         self._busy = busy
-        state = "disabled" if busy else "normal"
-        self.apply_button.configure(state=state)
-        self.close_button.configure(state=state)
-        self.factory_button.configure(state=state)
+        ready = self._can_write()
+        state = "normal" if ready else "disabled"
+        for widget in (self.apply_button, self.factory_button, self.poll_menu,
+                       *self._stage_controls, *self._button_controls):
+            widget.configure(state=state)
+        self.reset_stages_button.configure(
+            state="normal" if ready and default_stages(self._settings, self.controller.vendor)
+            else "disabled")
+        if self._settings and self._settings.keris_ble:
+            self.factory_button.configure(state="disabled")
+        for widget in self._dpi_controls:
+            widget.configure(state=state if ready and self._settings.dpi else "disabled")
+            if widget is not self.dpi_spin:
+                if self._settings and self._settings.dpi:
+                    widget.grid()
+                else:
+                    widget.grid_remove()
+        self.retry_button.configure(state="disabled" if busy or self._offline else "normal")
+        self.close_button.configure(state="disabled" if busy and self._settings else "normal")
+
+    def _post(self, func, *args) -> None:
+        """Use the main window's event queue or our own for a plain Tk root."""
+        post = getattr(self.master, "post", None)
+        if post is not None:
+            post(func, *args)
+        else:
+            self._pending.put((func, args))
+
+    def _poll_result(self) -> None:
+        """Only poll while a worker is running on a plain Tk root."""
+        try:
+            func, args = self._pending.get_nowait()
+        except queue.Empty:
+            self._timer = self.after(30, self._poll_result)
+        else:
+            self._timer = None
+            func(*args)
+
+    def check_connection(self, devices) -> bool:
+        if self._closed or self._offline:
+            return False
+        if mouse_available(devices, self.device_name, self.product_id, self.address):
+            return True
+        self._offline = True
+        self._show_disconnected()
+        return False
+
+    def _show_disconnected(self) -> None:
+        self._clear_settings("未连接")
+        self.retry_button.pack_forget()
+        self._set_busy(False)
+        self._set_status("鼠标已断开，请重新连接后再打开设置。", DANGER)
+
+    def _run_io(self, operation, done) -> None:
+        """The worker owns the handle until it finishes, even during shutdown."""
+        app = getattr(self.master, "app", None)
+        if hasattr(app, "devices") and not self.check_connection(app.devices):
+            app.request_refresh()
+            return
+        self._set_busy(True)
+        controller, self.controller = self.controller, None
+        reading = controller is None
+
+        def finish(result, error):
+            if self._closed:
+                return
+            if self._offline:
+                self._show_disconnected()
+                return
+            if error:
+                self._load_failed(error)
+                if hasattr(app, "request_refresh"):
+                    app.request_refresh()
+                return
+            self._set_busy(False)
+            done(result)
+
+        def worker():
+            nonlocal controller
+            result = error = None
+            try:
+                if reading:
+                    controller = mouseadapter.open_mouse(self.device_name, self.product_id,
+                                                         address=self.address)
+                    if controller is None:
+                        raise mouseadapter.MouseSettingsError(
+                            "未找到这只鼠标的设置接口，请检查连接后重试。")
+                result = operation(controller)
+            except mouseadapter.MouseSleeping:
+                error = "鼠标已休眠，请移动鼠标后重新读取。"
+            except Exception as exc:
+                error = f"{'读取' if reading else '写入'}失败：{exc}"
+
+            with self._ownership:
+                if not self._closed:
+                    self.controller = controller
+                    self._post(finish, result, error)
+                    return
+            if controller is not None:
+                controller.close()
+
+        if getattr(self.master, "post", None) is None:
+            self._timer = self.after(30, self._poll_result)
+        threading.Thread(target=worker, daemon=True).start()
 
     # ------------------------------------------------------------------
     # Loading
     # ------------------------------------------------------------------
 
-    def _load_async(self) -> None:
-        """Reads the mouse settings without blocking the UI."""
-        def worker():
-            controller = None
-            try:
-                controller = mouseadapter.open_mouse(self.device_name,
-                                                     self.product_id)
-                if controller is None:
-                    self._post(self._load_failed, "没有找到可访问的鼠标")
-                    return
-                settings = controller.get_settings()
-                buttons = controller.list_buttons()
-            except mouseadapter.MouseSleeping:
-                self._close_quietly(controller)
-                self._post(self._load_failed,
-                           "鼠标处于休眠状态，请移动鼠标后重新打开此窗口")
-                return
-            except mouseadapter.MouseSettingsError as exc:
-                self._close_quietly(controller)
-                self._post(self._load_failed, str(exc))
-                return
-            except Exception as exc:  # noqa: BLE001 - report anything to the user
-                self._close_quietly(controller)
-                self._post(self._load_failed, f"读取失败：{exc}")
-                return
-            self._post(self._load_done, controller, settings, buttons)
-
-        # A second read opens a second handle, so the old one has to go
-        # first. Otherwise the mouse stays locked for the rest of the
-        # session.
-        self._release_controller()
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _release_controller(self) -> None:
-        """Closes the handle to the mouse, if there is one."""
+    def _clear_settings(self, placeholder: str) -> None:
+        """Remove all previously loaded values, including dynamic controls."""
         if self.controller is not None:
             self.controller.close()
             self.controller = None
+        self._settings = None
+        self.dpi_var.set("未读取")
+        self.poll_var.set("未读取")
+        self._rates.delete(0, "end")
+        self.poll_hint.configure(text="")
+        self.stage_hint.configure(text="")
+        self._active_var.set(-1)
+        self._fill_stages([], placeholder)
+        self._fill_buttons([], placeholder)
+        self.canvas.yview_moveto(0)
 
-    def _post(self, func, *args) -> None:
-        """Runs a call on the tkinter thread.
-
-        Tkinter is not thread safe, so the reader thread may not touch
-        the widgets itself. The work is handed to the main window, which
-        runs it in its own event loop.
-        """
-        master = self.master
-        post = getattr(master, "post", None)
-        if post is not None:
-            post(func, *args)
+    def _load_async(self) -> None:
+        """Reads the mouse settings without blocking the UI."""
+        if self._closed or self._busy or self._offline:
             return
-        # The dialog is not owned by the main window, so the call has to
-        # be scheduled on this window instead.
-        self.after(0, func, *args)
-
-    @staticmethod
-    def _close_quietly(controller: mouseadapter.MouseAdapter | None) -> None:
-        """Releases a handle that is no longer needed."""
-        if controller is not None:
-            controller.close()
+        if self._timer is not None:
+            self.after_cancel(self._timer)
+            self._timer = None
+        self.retry_button.pack_forget()
+        self._clear_settings("读取中…")
+        self._set_status("正在读取鼠标设置…")
+        self._run_io(lambda mouse: (mouse.get_settings(), mouse.list_buttons()),
+                     lambda result: self._load_done(self.controller, *result))
 
     def _load_done(self, controller: mouseadapter.MouseAdapter,
                    settings: mouseadapter.MouseSettings,
                    buttons: list[mouseadapter.ButtonMapping]) -> None:
         """Fills the dialog with the values read from the mouse."""
         if self._closed:
-            # The dialog was closed while the mouse was being read.
             controller.close()
             return
+        if self._timer is not None:
+            self.after_cancel(self._timer)
+            self._timer = None
         self.controller = controller
         self._settings = settings
-        self._set_busy(False)
-
-        if settings.dpi:
-            self.dpi_var.set(settings.dpi)
-
+        self.dpi_var.set(settings.dpi or "未读取")
+        self._active_var.set(settings.active_stage)
+        self.poll_var.set(f"{settings.polling_rate} Hz" if settings.polling_rate else "未读取")
         rates = settings.supported_rates
-        dropdown = tk.Menu(self.poll_menu, tearoff=0,
-                           bg=BG_FIELD, fg=FG, activebackground=BUTTON_HOVER,
-                           activeforeground=ACCENT, relief="flat", bd=0,
-                           font=(self.family, self._f(9)))
+        self._rates.delete(0, "end")
         for rate in rates:
-            dropdown.add_radiobutton(label=f"{rate} Hz",
-                                     variable=self.poll_var,
-                                     value=f"{rate} Hz")
-        self.poll_menu["menu"] = dropdown
-        if settings.polling_rate:
-            self.poll_var.set(f"{settings.polling_rate} Hz")
-        elif rates:
-            self.poll_var.set(f"{rates[-1]} Hz")
-        if len(rates) <= len(mouseconfig.WIRED_POLLING_RATES):
-            self.poll_hint.configure(text="有线连接最高 1000 Hz")
-        else:
-            self.poll_hint.configure(text="8000 Hz 需要 HyperPolling 接收器")
+            self._rates.add_radiobutton(label=f"{rate} Hz", variable=self.poll_var,
+                                        value=f"{rate} Hz")
+        if rates:
+            self.poll_hint.configure(text="蓝牙推算值，待实测" if settings.keris_ble else f"最高 {max(rates)} Hz")
 
         self._fill_stages(settings.stages)
         self._fill_buttons(buttons)
-        self._set_status("设置已读取，修改后点「应用」", FG_DIM)
+        self._set_busy(False)
+        if not self._can_write():
+            self._show_retry("部分设置未读取，暂时无法写入。请检查连接后重新读取。")
+        elif controller.vendor == "asus" and not settings.dpi:
+            self._set_status("未读取当前挡位，可分别修改各挡 DPI 和回报率。", WARNING)
+        else:
+            self._set_status("DPI 和回报率修改后点「应用」", FG_DIM)
+
+    def _show_retry(self, message: str) -> None:
+        self._set_status(message, DANGER)
+        self.retry_button.pack(side="right", padx=(0, self._scale(8)))
 
     def _load_failed(self, message: str) -> None:
-        """Shows a failure to read the mouse."""
+        """Never leave defaults or stale settings on screen after an error."""
+        self._clear_settings("未读取")
         self._set_busy(False)
-        self._set_status(message, DANGER)
-        # The placeholders are gone as soon as the rows have been built,
-        # so they only exist while the first read failed. Asking a
-        # destroyed widget for its text would raise.
-        for placeholder in (self.stages_placeholder, self.buttons_placeholder):
-            try:
-                placeholder.configure(text="无法读取")
-            except tk.TclError:
-                pass
+        self._show_retry(message)
 
-    def _fill_stages(self, stages: list[DpiStage]) -> None:
+    def _fill_stages(self, stages: list[DpiStage], placeholder="未读取 DPI 挡位") -> None:
         """Builds the rows that edit the DPI stages."""
         for child in self.stages_box.winfo_children():
             child.destroy()
         self._stage_vars.clear()
-        self._stage_rows.clear()
+        self._stage_controls.clear()
 
         if not stages:
-            tk.Label(self.stages_box, text="这只鼠标不支持 DPI 挡位",
-                     bg=BG_CARD, fg=FG_MUTED,
+            tk.Label(self.stages_box, text=placeholder, bg=BG_CARD, fg=FG_MUTED,
                      font=(self.family, self._f(8))).pack(pady=self._scale(8))
             return
 
-        self._active_stage = 0
+        rog = self.controller.vendor == "asus"
+        self.stage_hint.configure(text="使用鼠标上的 DPI 键切换" if rog else "选择起始挡位")
         for index, stage in enumerate(stages):
             row = tk.Frame(self.stages_box, bg=BG_CARD)
             row.pack(fill="x", padx=self._scale(12), pady=self._scale(3))
 
-            radio = tk.Radiobutton(
-                row, text="", value=index, variable=self._active_var,
-                command=self._on_stage_select, bg=BG_CARD, fg=FG,
-                activebackground=BG_CARD, activeforeground=ACCENT,
-                selectcolor=BG_FIELD, highlightthickness=0, bd=0,
-                indicatoron=True, cursor="hand2")
-            radio.pack(side="left")
+            if rog:
+                # ROG can edit the values but cannot switch stages in software.
+                suffix = " · 当前" if index == self._active_var.get() else ""
+                tk.Label(row, text=f"第 {index + 1} 挡{suffix}", bg=BG_CARD, fg=FG,
+                         font=(self.family, self._f(9))).pack(side="left", padx=self._scale(6))
+            else:
+                radio = tk.Radiobutton(
+                    row, text=f"第 {index + 1} 挡", value=index, variable=self._active_var,
+                    bg=BG_CARD, fg=FG, activebackground=BG_CARD, activeforeground=ACCENT,
+                    selectcolor=BG_FIELD, highlightthickness=0, bd=0,
+                    indicatoron=True, cursor="hand2")
+                radio.pack(side="left")
+                self._stage_controls.append(radio)
 
-            var = tk.IntVar(value=stage.dpi)
+            # The current DPI on ROG is the active stage itself.
+            var = (self.dpi_var if rog and index == self._active_var.get()
+                   else tk.StringVar(self, value=str(stage.dpi)))
             spin = tk.Spinbox(
-                row, from_=mouseconfig.MIN_DPI, to=mouseconfig.MAX_DPI,
+                row, from_=mouseconfig.MIN_DPI, to=self._max_dpi,
                 increment=50, width=8, textvariable=var, bg=BG_FIELD, fg=FG,
                 insertbackground=ACCENT, relief="flat", bd=0,
                 highlightthickness=1, highlightbackground=BG_BORDER,
@@ -669,53 +735,48 @@ class MouseSettingsDialog(tk.Toplevel):
             spin.bind("<Button-4>", self._wheel_on_field)
             spin.bind("<Button-5>", self._wheel_on_field)
 
-            tk.Label(row, text="档", bg=BG_CARD, fg=FG_MUTED,
-                     font=(self.family, self._f(8))).pack(side="left",
-                                                            padx=(self._scale(6), 0))
-
             self._stage_vars.append(var)
-            self._stage_rows.append(row)
+            self._stage_controls.append(spin)
 
-    def _fill_buttons(self, buttons: list[mouseadapter.ButtonMapping]) -> None:
+    def _reset_stages(self) -> None:
+        """Only edit the draft. ROG's current DPI shares its active stage variable."""
+        if not self._can_write():
+            return
+        defaults = default_stages(self._settings, self.controller.vendor)
+        if not defaults or len(defaults) != len(self._stage_vars):
+            return
+        for var, dpi in zip(self._stage_vars, defaults):
+            var.set(dpi)
+        self._set_status("已填入默认挡位，点击「应用」写入鼠标")
+
+    def _fill_buttons(self, buttons: list[mouseadapter.ButtonMapping],
+                      placeholder="未读取按键列表") -> None:
         """Builds the rows that edit the button mapping."""
         for child in self.buttons_box.winfo_children():
             child.destroy()
         self._button_rows.clear()
+        self._pending_buttons.clear()
+        self._button_controls.clear()
 
         if not buttons:
-            tk.Label(self.buttons_box, text="无法读取按键列表",
-                     bg=BG_CARD, fg=FG_MUTED,
+            tk.Label(self.buttons_box, text=placeholder, bg=BG_CARD, fg=FG_MUTED,
                      font=(self.family, self._f(8))).pack(pady=self._scale(8))
             return
 
+        options = self.controller.function_options()
         for mapping in buttons:
             button_id = mapping.button_id
             row = tk.Frame(self.buttons_box, bg=BG_CARD)
             row.pack(fill="x", padx=self._scale(12), pady=self._scale(3))
             row.grid_columnconfigure(1, weight=1)
 
-            name = self._button_name(button_id)
+            name = self.controller.button_name(button_id)
             tk.Label(row, text=name, bg=BG_CARD, fg=FG_DIM,
                      font=(self.family, self._f(9)),
                      anchor="w").grid(row=0, column=0, sticky="w",
                                       padx=(0, self._scale(10)))
 
-            # Each button gets its own dropdown so any function can be picked
-            # directly, and "默认值" restores the factory behaviour.
-            var = tk.StringVar(
-                value=self._function_label(button_id, mapping))
-            options = self._function_options()
-
-            dropdown = tk.Menu(row, tearoff=0,
-                               bg=BG_FIELD, fg=FG,
-                               activebackground=BUTTON_HOVER,
-                               activeforeground=ACCENT, relief="flat", bd=0,
-                               font=(self.family, self._f(9)))
-            for label, option in options.items():
-                dropdown.add_command(
-                    label=label,
-                    command=lambda b=button_id, o=option, sv=var, sl=label:
-                    self._choose_button(b, o, sv, sl))
+            var = tk.StringVar(self, value=function_label(mapping, options, self.controller.vendor))
 
             picker = tk.Menubutton(row, textvariable=var, relief="flat", bd=0,
                                     bg=BG_FIELD, fg=FG,
@@ -726,104 +787,68 @@ class MouseSettingsDialog(tk.Toplevel):
                                     highlightcolor=ACCENT,
                                     font=(self.family, self._f(9)),
                                     indicatoron=True, anchor="w",
-                                    cursor="hand2", menu=dropdown)
+                                    cursor="hand2")
+            dropdown = tk.Menu(picker, tearoff=0, bg=BG_FIELD, fg=FG,
+                               activebackground=BUTTON_HOVER,
+                               activeforeground=ACCENT, relief="flat", bd=0,
+                               font=(self.family, self._f(9)))
+            for label, option in options.items():
+                dropdown.add_command(
+                    label=label,
+                    command=lambda b=button_id, o=option, sv=var, sl=label:
+                    self._choose_button(b, o, sv, sl))
+            picker.configure(menu=dropdown)
             picker.grid(row=0, column=1, sticky="ew")
-
             self._button_rows.append((button_id, row, var))
+            if self._settings.keris_ble and button_id == 0x01F0:
+                picker.configure(state="disabled")
+            else:
+                self._button_controls.append(picker)
 
+        if self._settings.keris_ble:
+            return
         # One button restores every button at once.
-        tk.Button(self.buttons_box, text="全部恢复默认", bg=BG_CARD,
-                  fg=FG_DIM, activebackground=BUTTON_HOVER, activeforeground=ACCENT,
-                  relief="flat", bd=0, cursor="hand2",
-                  font=(self.family, self._f(8)), padx=self._scale(10),
-                  pady=self._scale(4),
-                  command=self._reset_all_buttons).pack(
-                      anchor="w", padx=self._scale(12),
-                      pady=(self._scale(6), self._scale(8)))
+        reset = tk.Button(
+            self.buttons_box, text="全部恢复默认", bg=BG_CARD, fg=FG_DIM,
+            activebackground=BUTTON_HOVER, activeforeground=ACCENT,
+            relief="flat", bd=0, cursor="hand2",
+            font=(self.family, self._f(8)), padx=self._scale(10),
+            pady=self._scale(4), command=self._reset_all_buttons)
+        reset.pack(anchor="w", padx=self._scale(12),
+                   pady=(self._scale(6), self._scale(8)))
+        self._button_controls.append(reset)
 
-    def _button_name(self, button_id: int) -> str:
-        """The name of a button, taken from the driver of the vendor."""
-        if self.controller is not None:
-            return self.controller.button_name(button_id)
-        return MOUSE_BUTTON_IDS.get(button_id, f"按键 {button_id}")
-
-    def _function_options(self) -> dict[str, ButtonOption]:
-        """The functions the dropdown offers, in the order they are shown."""
-        if self.controller is None:
-            return {}
-        options: dict[str, ButtonOption] = {}
-        for label, (kind, function_id, code) in \
-                self.controller.function_options().items():
-            options[label] = ButtonOption(kind=kind, function_id=function_id,
-                                          code=code)
-        return options
-
-    def _function_label(self, button_id: int,
-                        mapping: mouseadapter.ButtonMapping) -> str:
-        """The name shown for the function a button currently has.
-
-        A button on its factory default reads back as function id 1 with
-        the button code in the data bytes, and is shown as "默认值".
-        """
-        if mapping.is_default:
-            return "默认值"
-        options = self._function_options()
-        for label, option in options.items():
-            if option.kind != "code":
-                continue
-            code = option.code
-            data = mapping.data
-            # The Razer mice store the button code in one byte, the ASUS
-            # ones in two little endian bytes.
-            if data[:1] == bytes([code]) or data[:2] == bytes(
-                    [code & 0xFF, (code >> 8) & 0xFF]):
-                return label
-        return mapping.label
-
-    def _choose_button(self, button_id: int, option: ButtonOption,
+    def _choose_button(self, button_id: int, option: tuple[str, int, int],
                        var: tk.StringVar, label: str) -> None:
-        """Handles a choice made in the button dropdown.
-
-        The label is put into the variable first, so the button shows the
-        new choice even when the write to the mouse fails.
-        """
-        var.set(label)
-        self._set_button(button_id, option, var)
-
-    def _set_button(self, button_id: int, option: ButtonOption,
-                    var: tk.StringVar) -> None:
-        """Writes a new function to one button."""
-        if self.controller is None:
+        """Only display the new assignment once the write succeeds."""
+        if not self._can_write():
             return
-        try:
-            self.controller.set_button(button_id, option.kind,
-                                       option.function_id, option.code)
-        except mouseadapter.MouseSleeping:
-            self._set_status("鼠标休眠了，移动一下再试", WARNING)
+        if self._settings.keris_ble:
+            self._pending_buttons[button_id] = option
+            var.set(label)
+            self._set_status("点击「应用」写入按键映射", FG_DIM)
             return
-        except mouseadapter.MouseSettingsError as exc:
-            self._set_status(str(exc), DANGER)
-            return
+        name = self.controller.button_name(button_id)
 
-        name = self._button_name(button_id)
-        self._set_status(f"{name} 已改为 {var.get()}", ACCENT)
+        def done(_result):
+            var.set(label)
+            self._set_status(f"{name} 已改为 {label}", ACCENT)
+
+        self._set_status("正在写入按键映射…")
+        self._run_io(lambda mouse: mouse.set_button(button_id, *option), done)
 
     def _reset_all_buttons(self) -> None:
         """Restores every button to its factory default."""
-        if self.controller is None:
-            return
-        try:
-            self.controller.reset_all_buttons()
-        except mouseadapter.MouseSleeping:
-            self._set_status("鼠标休眠了，移动一下再试", WARNING)
-            return
-        except mouseadapter.MouseSettingsError as exc:
-            self._set_status(str(exc), DANGER)
+        if not self._can_write():
             return
 
-        for button_id, _row, var in self._button_rows:
-            var.set("默认值")
-        self._set_status("所有按键已恢复默认", ACCENT)
+        def done(_result):
+            for _button_id, _row, var in self._button_rows:
+                var.set("默认值")
+            self._set_status("所有按键已恢复默认", ACCENT)
+
+        self._set_status("正在恢复默认按键…")
+        self._run_io(lambda mouse: mouse.reset_all_buttons(), done)
 
     # ------------------------------------------------------------------
     # Factory reset
@@ -835,145 +860,108 @@ class MouseSettingsDialog(tk.Toplevel):
         The reset cannot be undone, so the user has to confirm it before
         anything is written to the mouse.
         """
-        if self.controller is None:
-            self._set_status("鼠标没有连接，无法恢复出厂设置", DANGER)
+        if not self._can_write():
             return
-
+        self._set_busy(True)
         confirmed = ask_confirm(
             self, self.family, self.dpi, "恢复出厂设置",
             f"确定要把 {self.device_name} 的所有设置恢复出厂吗？\n\n"
             "DPI、回报率、DPI 挡位和全部按键映射都会回到默认值，\n"
             "此操作无法撤销。",
             confirm_text="恢复出厂")
-        if confirmed:
-            self._reset_to_factory()
-
-    def _reset_to_factory(self) -> None:
-        """Writes the factory defaults to the mouse."""
-        self._set_busy(True)
-        self._set_status("正在恢复出厂设置…")
-
-        def worker():
-            try:
-                self.controller.reset_to_factory()
-            except mouseadapter.MouseSleeping:
-                self._post(self._factory_failed,
-                           "鼠标休眠了，移动一下再试")
-                return
-            except mouseadapter.MouseSettingsError as exc:
-                self._post(self._factory_failed, str(exc))
-                return
-            except Exception as exc:  # noqa: BLE001 - report anything to the user
-                self._post(self._factory_failed, f"恢复失败：{exc}")
-                return
-            self._post(self._factory_done)
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _factory_done(self) -> None:
-        """Shows the result of a successful reset and reloads the values."""
+        if self._closed:
+            return
         self._set_busy(False)
-        self._set_status("已恢复出厂设置", ACCENT)
-        # The mouse holds the new values now, so they are read back and
-        # shown again instead of keeping the old ones on screen.
-        self.after(60, self._load_async)
-
-    def _factory_failed(self, message: str) -> None:
-        """Shows a failed reset."""
-        self._set_busy(False)
-        self._set_status(message, DANGER)
+        if confirmed and self._can_write():
+            self._set_status("正在恢复出厂设置…")
+            self._run_io(lambda mouse: mouse.reset_to_factory(),
+                         lambda _result: self._load_async())
 
     # ------------------------------------------------------------------
     # Applying
     # ------------------------------------------------------------------
 
     def _apply(self) -> None:
-        """Writes the changed values to the mouse."""
-        if self.controller is None:
-            self._set_status("鼠标没有连接，无法写入", DANGER)
+        """Do not invent a replacement for invalid input or an unknown stage."""
+        if not self._can_write():
             return
 
-        dpi = self._clamped_dpi()
-        rate = self._selected_rate()
-        stages = self._selected_stages()
+        settings = self._settings
+        rog = self.controller.vendor == "asus"
+        try:
+            rate = int(self.poll_var.get().split()[0])
+            if rate not in settings.supported_rates:
+                raise ValueError
+            dpi = None if rog else DpiStage(dpi=int(self.dpi_var.get())).dpi
+            stages = [settings.stage(int(var.get())) for var in self._stage_vars]
+        except (ValueError, IndexError):
+            self._set_status("请检查 DPI 和回报率，所有数值均须在支持范围内。", DANGER)
+            return
 
-        self._set_busy(True)
+        active = self._active_var.get()
+        changed = (active != settings.active_stage
+                   or [stage.dpi for stage in stages] != [stage.dpi for stage in settings.stages])
+        if changed and not rog and not 0 <= active < len(stages):
+            self._set_status("请选择起始 DPI 挡位。", DANGER)
+            return
+        if rog and any(stage.dpi % 50 for stage in stages):
+            self._set_status("请将各挡 DPI 设置为 50 的整数倍。", DANGER)
+            return
+
+        # Razer stage writes also select the starting DPI. Reapply the separate
+        # sensitivity in that case, but never send an unchanged polling rate.
+        new_dpi = dpi if not rog and (changed or dpi != settings.dpi) else None
+        new_rate = rate if rate != settings.polling_rate else None
+        changes = dict(dpi=new_dpi, polling_rate=new_rate, stages=stages if changed else [])
+        if not rog and changed:
+            changes["active_stage"] = active
+        pending = self._pending_buttons.copy()
+        if not (changed or new_dpi or new_rate or pending):
+            self._set_status("设置没有变化")
+            return
         self._set_status("正在写入鼠标…")
 
-        def worker():
-            try:
-                self.controller.apply_settings(dpi=dpi, polling_rate=rate,
-                                               stages=stages)
-            except mouseadapter.MouseSleeping:
-                self._post(self._apply_failed,
-                           "鼠标休眠了，移动一下再点「应用」")
-                return
-            except mouseadapter.MouseSettingsError as exc:
-                self._post(self._apply_failed, str(exc))
-                return
-            except Exception as exc:  # noqa: BLE001 - report anything to the user
-                self._post(self._apply_failed, f"写入失败：{exc}")
-                return
-            self._post(self._apply_done)
+        def apply(mouse):
+            if changed or new_dpi or new_rate:
+                mouse.apply_settings(**changes)
+            for key, option in pending.items():
+                mouse.set_button(key, *option)
 
-        threading.Thread(target=worker, daemon=True).start()
+        def done(_result):
+            current = stages[active].dpi if rog and active >= 0 else dpi
+            self._settings = replace(settings, stages=stages, active_stage=active,
+                                     dpi=current or 0, polling_rate=rate)
+            self._pending_buttons.clear()
+            self._set_status("设置已应用", ACCENT)
 
-    def _apply_done(self) -> None:
-        """Shows the result of a successful write."""
-        self._set_busy(False)
-        self._set_status(
-            f"已应用：{self._clamped_dpi()} DPI · "
-            f"{self._selected_rate()} Hz", ACCENT)
-
-    def _apply_failed(self, message: str) -> None:
-        """Shows a failed write."""
-        self._set_busy(False)
-        self._set_status(message, DANGER)
-
-    def _clamped_dpi(self) -> int:
-        """The DPI from the entry, forced into the mouse's range."""
-        try:
-            value = int(self.dpi_var.get())
-        except (TypeError, ValueError):
-            value = 1600
-        return max(mouseconfig.MIN_DPI, min(mouseconfig.MAX_DPI, value))
-
-    def _selected_rate(self) -> int | None:
-        """The polling rate from the dropdown."""
-        text = str(self.poll_var.get())
-        try:
-            return int(text.split()[0])
-        except (ValueError, IndexError):
-            return None
-
-    def _selected_stages(self) -> list[DpiStage] | None:
-        """The DPI stages from the entries."""
-        stages: list[DpiStage] = []
-        for var in self._stage_vars:
-            try:
-                value = int(var.get())
-            except (TypeError, ValueError):
-                continue
-            value = max(mouseconfig.MIN_DPI, min(mouseconfig.MAX_DPI, value))
-            stages.append(DpiStage(dpi=value))
-        return stages or None
-
-    def _on_stage_select(self) -> None:
-        """Keeps track of the stage the DPI button starts on."""
-        self._active_stage = self._active_var.get()
+        self._run_io(apply, done)
 
     def _cancel(self) -> None:
         """Closes the dialog."""
-        # The reader thread may still be running; when it finishes it hands
-        # the controller over, so it is released here as well.
-        self._closed = True
-        self._release_controller()
         self.destroy()
+
+    def destroy(self) -> None:
+        """Release an idle handle, or let the worker close it when finished."""
+        with self._ownership:
+            if self._closed:
+                return
+            self._closed = True
+            controller, self.controller = self.controller, None
+        if self._timer is not None:
+            self.after_cancel(self._timer)
+            self._timer = None
+        if controller is not None:
+            controller.close()
+        super().destroy()
 
 
 def ask_mouse_settings(master: tk.Misc, device_name: str,
                        product_id: int | None, family: str,
-                       dpi: float) -> None:
+                       dpi: float, *, address: str = "") -> None:
     """Shows the mouse settings window and waits for it to close."""
-    dialog = MouseSettingsDialog(master, device_name, product_id, family, dpi)
-    master.wait_window(dialog)
+    dialog = MouseSettingsDialog(master, device_name, product_id, family, dpi, address=address)
+    master._mouse_dialog = dialog
+    try:
+        master.wait_window(dialog)
+    finally:
+        master._mouse_dialog = None

@@ -1,6 +1,6 @@
 # BatteryTray 功能介绍
 
-> [下载 3.1.3](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.3) · [经典版 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [使用许可](LICENSE) · [English guide](README.en.md) · [返回首页](README.md)
+> [下载 3.1.4](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.4) · [经典版 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [使用许可](LICENSE) · [English guide](README.en.md) · [返回首页](README.md)
 
 ![托盘图标](assets/batterytray.png)
 
@@ -169,7 +169,9 @@ BatteryTray 在 Windows 系统托盘里显示无线鼠标、键盘、蓝牙耳�
 
 ### ROG 鼠标：原生 HID 协议
 
-ROG 月刃无线 AimPoint 使用另一套 64 字节负载的 HID 报文，协议实现参考 [`seerge/g-helper`](https://github.com/seerge/g-helper)。`0x12` 读、`0x51` 写、`0x50` 配置/保存，每次写入后必须发 `0x50 0x03` 落盘。回包里会混入按键事件，读取时按 `report id + 命令族 + 子命令` 过滤。
+ROG 月刃无线 AimPoint 在 USB 和接收器模式下使用另一套 64 字节负载的 HID 报文，协议实现参考 [`seerge/g-helper`](https://github.com/seerge/g-helper)。`0x12` 读、`0x51` 写、`0x50` 配置/保存，每次写入后必须发 `0x50 0x03` 落盘。回包里会混入按键事件，读取时按 `report id + 命令族 + 子命令` 过滤。
+
+P709 在蓝牙模式下根据所选鼠标地址匹配 FFF0 服务，使用 20 字节 GATT 报文。蓝牙模式保留左键，禁用全键重置和恢复出厂设置。「DPI 挡位」旁的「重置」只修改草稿，点「应用」才写入。Windows 报告蓝牙鼠标断开时清除旧电量并关闭设置写入。已知鼠标的设备容器每两秒检查一次，手动刷新也会重新读取连接状态。
 
 设备 ID：有线 `0x1A66`、2.4G `0x1A68`、蓝牙 `0x1A6A`、Omni `0x1ACE`。控制接口在 `MI_00`，Omni 在 `MI_02&Col03`。本体回报率上限 1000 Hz，2000 Hz 以上属于其他接收器型号。
 

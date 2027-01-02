@@ -19,9 +19,11 @@ from .. import __version__, singleton, update
 from ..app import Device, TrayApp
 from ..config import config_dir
 from ..dpi import set_dpi_aware
+from ..mouseui import mouse_available, mouse_connected
 from ..icon import effective_tray_theme
 from ..runtime import runtime_text
 from .icons import tray_image
+from .mouse import MouseSession
 from .settings import DesktopConfig
 
 
@@ -34,6 +36,7 @@ def device_row(d: Device):
 
 class DesktopApp(TrayApp):
     config: DesktopConfig
+    mouse_read_only = False
     isolated = False
     title = f"BatteryTray {__version__}"
     fallback = False
@@ -172,6 +175,8 @@ class DesktopWindow:
         self._tk_worker = None
         self.toast = None
         self.dialog = None
+        self.mouse = None
+        self._keris_detail = {}
         self.update_available = False
         self._closing = False
         self.host = None
@@ -237,6 +242,7 @@ class DesktopWindow:
 
     def destroy(self):
         self._closing = True
+        self._close_mouse()
         if self._tk_wake is not None:
             self._tk_wake.set()
         # A concurrent event_generate needs the Tcl interpreter to finish.
@@ -313,6 +319,7 @@ class DesktopWindow:
 
     def stop_host(self):
         self._closing = True
+        self._close_mouse()
         if self.host is not None:
             host, self.host = self.host, None
             self._stop_process(host)
@@ -329,10 +336,32 @@ class DesktopWindow:
             host.terminate()
             host.wait(timeout=3)
 
+    def remember_keris(self, device, state):
+        key = TrayApp._icon_name(device)
+        if state.get("kerisBle") and state.get("phase") == "ready":
+            self._keris_detail[key] = state["dpi"]
+        elif state["phase"] == "failed":
+            self._keris_detail.pop(key, None)
+        self.publish()
+
+    def _device_rows(self):
+        devices = self.app.visible()
+        if self.mouse is not None and not self.mouse.state.get("offline"):
+            target = self.mouse.device
+            if not mouse_available(devices, target.original_name, target.product_id, target.address):
+                self.mouse.disconnected()
+        rows = [device_row(d) for d in devices]
+        present = {d["id"] for d in rows if d["connected"]}
+        self._keris_detail = {k: v for k, v in self._keris_detail.items() if k in present}
+        for row in rows:
+            if row["id"] in self._keris_detail:
+                row["details"].append(("上次读取的 DPI", str(self._keris_detail[row["id"]])))
+        return rows
+
     def publish(self, cmd="snapshot"):
         if self._closing or self.app._stop.is_set():
             return
-        if cmd in ("home", "settings", "panel", "update"):
+        if cmd in ("home", "settings", "panel", "update", "mouse"):
             self._open_id += 1
             if self.host is None:
                 try:
@@ -344,14 +373,17 @@ class DesktopWindow:
         elif self.host is None:
             return
         cfg = self.app.config
+        rows = self._device_rows()
         extra = {}
         if cmd == "update":
             self._update_open_id = self._open_id
             extra["updateState"] = self._update_state
+        elif cmd == "mouse":
+            extra["mouseState"] = self.mouse.state
         self.send(cmd, openId=self._open_id, settings=cfg.controls(), **extra,
                   version=None if self.app.isolated else __version__,
                   updateAvailable=self.update_available,
-                  devices=[device_row(d) for d in self.app.visible()],
+                  devices=rows,
                   taskDark=effective_tray_theme("system") == "dark",
                   refreshed=self.app.last_poll, failed=self.app.polling_failed)
 
@@ -415,7 +447,7 @@ class DesktopWindow:
                 self.send("updateState", updateState=request)
 
         self.app.check_update_async(on_result=found, on_error=failed,
-                                    on_retry=retry)
+                                    on_retry=retry, refresh=not opening)
 
     def _show_release(self, phase, reason=""):
         from ..release_notes import clean_notes
@@ -435,6 +467,9 @@ class DesktopWindow:
         release = self._release
         if action == "check":
             self._check_update()
+        elif phase == "checkFailed" and action == "releases":
+            if not self._open_release_link(update.RELEASES_PAGE_URL):
+                self._set_update_state(phase, reason="无法打开浏览器，请检查默认浏览器设置。")
         elif release is None:
             return
         elif action == "skip":
@@ -443,17 +478,21 @@ class DesktopWindow:
             self.send("dismissUpdate")
         elif action in ("notes", "setup"):
             # Only the parent knows the URLs. The page can select a link, never supply one.
-            import webbrowser
-
             url = release.setup_url if action == "setup" else release.url
-            try:
-                if url.startswith("https://") and webbrowser.open(url):
-                    return
-            except (webbrowser.Error, OSError):
-                logging.exception("Could not open release link")
-            self._show_release(phase, "无法打开浏览器，请检查默认浏览器设置。")
+            if not self._open_release_link(url):
+                self._show_release(phase, "无法打开浏览器，请检查默认浏览器设置。")
         elif action == "install" and release.program_url:
             self._download_update(release)
+
+    @staticmethod
+    def _open_release_link(url):
+        import webbrowser
+
+        try:
+            return url.startswith("https://") and webbrowser.open(url)
+        except (webbrowser.Error, OSError):
+            logging.exception("Could not open release link")
+            return False
 
     def _download_update(self, release):
         version = release.version.lstrip("vV")
@@ -475,6 +514,41 @@ class DesktopWindow:
             release, on_progress=progress, on_retry=retry,
             on_done=lambda: self._set_update_state("done", version=version),
             on_error=lambda reason: self._show_release("installFailed", reason))
+
+    def _close_mouse(self):
+        if self.mouse is not None:
+            self.mouse.close()
+            self.mouse = None
+
+    def _open_mouse(self, device):
+        if not mouse_connected(device):
+            self.app.request_refresh()
+            return
+        if self.mouse is not None and self.mouse.state.get("offline"):
+            self._close_mouse()
+        if self.mouse is not None:
+            # Keep unsaved edits and the handle bound to the original device.
+            self.send("focusMouse")
+            return
+        self.mouse = MouseSession(self, device, self._open_id + 1,
+                                  read_only=self.app.mouse_read_only)
+        self.publish("mouse")
+        self.mouse.worker.start()
+
+    def _mouse_event(self, event):
+        session = self.mouse
+        if (not session or type(event.get("openId")) is not int
+                or event["openId"] != session.open_id):
+            return
+        if event["op"] == "mouseClosed":
+            self._close_mouse()
+            return
+        target = session.device
+        if not mouse_available(self.app.visible(), target.original_name, target.product_id, target.address):
+            session.disconnected()
+            self.app.request_refresh()
+            return
+        session.action(event)
 
     def diagnose(self):
         from ..diagnosticdialog import DiagnosticDialog
@@ -506,6 +580,7 @@ class DesktopWindow:
             # A tray click can cross an idle notification in the pipes. Only
             # retire the host if it has seen our most recent open request.
             if event.get("openId") == self._open_id:
+                self._close_mouse()
                 self.host = None
                 threading.Thread(target=self._stop_process, args=(host,)).start()
             return
@@ -527,9 +602,14 @@ class DesktopWindow:
                 if state and (state.get("operation") == "check" or
                               state["phase"] not in ("downloading", "retrying", "done")):
                     self._update_state = self._release = None
+            elif op in ("mouseAction", "mouseClosed"):
+                self._mouse_event(event)
             elif op in ("rename", "mouse"):
                 device = next((d for d in self.app.visible()
                                if TrayApp._icon_name(d) == event.get("id")), None)
+                if op == "mouse" and device is None:
+                    self.publish()
+                    return
                 if device is None:
                     raise ValueError("设备列表有变化，请刷新后重试")
                 if op == "rename":
@@ -541,13 +621,8 @@ class DesktopWindow:
                     cfg.set_custom_name(device.original_name, name)
                     self.app.apply_config(cfg)
                     self.publish("renamed")
-                elif device.kind == "mouse" and not self._focus_dialog():
-                    from ..mousesettingsdialog import MouseSettingsDialog
-
-                    # The original name identifies the vendor even after a rename.
-                    root = self._tk_root()
-                    self.dialog = MouseSettingsDialog(root, device.original_name, device.product_id,
-                                                      root.family, root.dpi)
+                elif device.kind == "mouse":
+                    self._open_mouse(device)
             elif op == "fatal":
                 logging.error("WebView2: %s", event.get("message"))
                 self._disconnected(host)

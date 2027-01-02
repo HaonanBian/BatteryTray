@@ -22,6 +22,7 @@ from . import __version__
 from .dialog import prepare_dialog
 from .dpi import scale_font, scale_pixels
 from .release_notes import clean_notes
+from .update import RELEASES_PAGE_URL
 from .widgets import (
     ACCENT,
     BG,
@@ -363,6 +364,7 @@ class UpdateDialog(tk.Toplevel):
 
     def show_up_to_date(self) -> None:
         """Says that the app already runs the newest version."""
+        self.release = None
         self.title_label.configure(text="已经是最新版本")
         self.message_label.configure(
             text=f"当前版本 {__version__}，没有找到更新的版本。")
@@ -392,8 +394,9 @@ class UpdateDialog(tk.Toplevel):
         self._show_notes(release.notes)
         self._restore_actions()
         self.actions.pack(fill="x", pady=(self._s(14), 0))
+        self.link_button.configure(text="发行说明")
         self.link_button.pack(side="left", padx=self._s(18))
-        self.install_button.set_text("下载更新")
+        self.install_button.set_text("下载更新" if release.update_url else "前往下载页")
         self.install_button.set_enabled(True)
         self.check_button.set_enabled(True)
         self.skip_button.set_enabled(True)
@@ -406,6 +409,7 @@ class UpdateDialog(tk.Toplevel):
 
     def show_failed(self, reason: str) -> None:
         """Says that the check did not work out."""
+        self.release = None
         self.title_label.configure(text="检查更新失败")
         self.message_label.configure(text=reason)
         self.version_label.configure(text="")
@@ -413,6 +417,8 @@ class UpdateDialog(tk.Toplevel):
         self._draw_badge(DANGER, "bang")
         self._hide_notes()
         self._hide_actions(keep_check=True)
+        self.link_button.configure(text="查看发布页")
+        self.link_button.pack(side="left", padx=self._s(18))
         self._relayout()
 
     def show_check_retry(self, attempt: int, reason: str) -> None:
@@ -483,6 +489,7 @@ class UpdateDialog(tk.Toplevel):
     def _check_again(self) -> None:
         if self.on_check is None:
             return
+        self.release = None
         self._hide_notes()
         self._hide_actions()
         self.progress.pack_forget()
@@ -513,7 +520,7 @@ class UpdateDialog(tk.Toplevel):
         """
         if self.release is None:
             return
-        if self.on_install is None:
+        if self.on_install is None or not self.release.update_url:
             # Without a way to install, the browser is the fallback.
             self._download()
             return
@@ -606,12 +613,12 @@ class UpdateDialog(tk.Toplevel):
 
     def _download(self) -> None:
         """Opens the download page of the release in the browser."""
-        if self.release is None:
-            return
         try:
-            webbrowser.open(self.release.download_url)
-        except Exception:
+            if webbrowser.open(self.release.url if self.release else RELEASES_PAGE_URL):
+                return
+        except (webbrowser.Error, OSError):
             pass
+        self.message_label.configure(text="无法打开浏览器，请检查默认浏览器设置。")
 
     def _download_setup(self) -> None:
         """Opens the installer of the release in the browser."""

@@ -37,6 +37,7 @@ user32.UnhookWindowsHookEx.restype = wt.BOOL
 
 WH_MOUSE_LL = 14
 WM_LBUTTONDOWN = 0x0201
+_BUTTON_DOWN = (WM_LBUTTONDOWN, 0x0204, 0x0207, 0x020B)
 
 # The panel uses the palette of the main window, so that it does not look
 # like a window of a different program.
@@ -60,13 +61,12 @@ ICON_SIZE = 38
 class MouseWatcher:
     """Watches the mouse with a global hook.
 
-    The hook only records that a click happened. Touching Tk from inside the
-    hook would re-enter the event loop that is dispatching the hook, so the
-    caller has to act on the flag from its own loop.
+    Keep the press position so that moving back over the popup cannot
+    change the result. Only the Tk event loop may touch the widgets.
     """
 
     def __init__(self):
-        self.clicked = False
+        self._click = None
         self._hook = None
         self._procedure = None
         self._hook_type = ctypes.WINFUNCTYPE(
@@ -77,8 +77,9 @@ class MouseWatcher:
             return
 
         def hook(code, wparam, lparam):
-            if code >= 0 and wparam == WM_LBUTTONDOWN:
-                self.clicked = True
+            if code >= 0 and wparam in _BUTTON_DOWN:
+                point = wt.POINT.from_address(lparam)
+                self._click = (point.x, point.y, wparam)
             return user32.CallNextHookEx(self._hook, code, wparam, lparam)
 
         self._procedure = self._hook_type(hook)
@@ -89,16 +90,15 @@ class MouseWatcher:
             self._procedure = None
 
     def stop(self) -> None:
+        self._click = None
         if self._hook is not None:
             user32.UnhookWindowsHookEx(self._hook)
             self._hook = None
             self._procedure = None
 
-    def take_click(self) -> bool:
-        if not self.clicked:
-            return False
-        self.clicked = False
-        return True
+    def take_click(self) -> tuple[int, int, int] | None:
+        click, self._click = self._click, None
+        return click
 
 
 def pick_number_family(root: tk.Misc) -> str:
@@ -297,7 +297,8 @@ class QuickPanel(tk.Toplevel):
         self.on_settings = on_settings
         self._rows: list[DeviceRow] = []
         self._visible = False
-        self._opened_at = 0.0
+        self._watch_id = None
+        self._outside_press = None
         self._watcher = MouseWatcher()
 
         self.overrideredirect(True)
@@ -439,7 +440,6 @@ class QuickPanel(tk.Toplevel):
         self.after(80, self._drop_topmost)
         self._visible = True
         self._round_corners()
-        self._opened_at = time.monotonic()
         self._watcher.start()
         self._watch()
 
@@ -463,6 +463,9 @@ class QuickPanel(tk.Toplevel):
         if not self._visible:
             return
         self._visible = False
+        if self._watch_id is not None:
+            self.after_cancel(self._watch_id)
+            self._watch_id = None
         self._watcher.stop()
         self.withdraw()
 
@@ -476,20 +479,33 @@ class QuickPanel(tk.Toplevel):
         if self._visible:
             self.hide()
         else:
+            # pystray invokes toggle on button-up after a press on the icon
+            # may already have hidden the panel.
+            press, self._outside_press = self._outside_press, None
+            if press is not None:
+                x, y, when = press
+                point = wt.POINT()
+                if (time.monotonic() - when <= user32.GetDoubleClickTime() / 1000
+                        and user32.GetCursorPos(ctypes.byref(point))
+                        and abs(point.x - x) <= user32.GetSystemMetrics(36)
+                        and abs(point.y - y) <= user32.GetSystemMetrics(37)):
+                    return
             self.show()
 
     def _watch(self) -> None:
         """Hides the list when the user clicks outside of it."""
+        self._watch_id = None
         if not self._visible:
             return
-        if self._watcher.take_click():
-            if time.monotonic() - self._opened_at > 0.4:
-                point = wt.POINT()
-                user32.GetCursorPos(ctypes.byref(point))
-                if not self._inside(point.x, point.y):
-                    self.hide()
-                    return
-        self.after(50, self._watch)
+        click = self._watcher.take_click()
+        if click:
+            x, y, button = click
+            if not self._inside(x, y):
+                if button == WM_LBUTTONDOWN:
+                    self._outside_press = x, y, time.monotonic()
+                self.hide()
+                return
+        self._watch_id = self.after(50, self._watch)
 
     def _inside(self, x: int, y: int) -> bool:
         left = self.winfo_rootx()

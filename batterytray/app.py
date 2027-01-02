@@ -73,6 +73,7 @@ class Device:
     connected: bool = True
     remaining_hours: float | None = None
     hours_to_full: float | None = None
+    bluetooth_container: str = ""
 
     def __post_init__(self) -> None:
         if not self.original_name:
@@ -375,6 +376,7 @@ def _read_bluetooth(readings=None) -> list[Device]:
             charging=False,
             kind=bt_device.kind,
             address=bt_device.address,
+            bluetooth_container=getattr(bt_device, "container", ""),
             connection=_bluetooth_connection(bt_device),
             connected=connected,
         ))
@@ -837,8 +839,25 @@ class TrayApp:
             # A refresh that arrives while the poll above was running has
             # already set the event, so the wait returns at once and the
             # loop reads the devices one more time.
-            self._wake.wait(self.config.poll_interval_seconds)
+            self._wait_for_refresh()
             self._wake.clear()
+
+    def _wait_for_refresh(self) -> None:
+        """Watch Windows link flags between polls without querying HID devices."""
+        interval = self.config.poll_interval_seconds
+        links = bluetooth.mouse_links()
+        if not links or (not self.config.devices and KIND_MOUSE not in self.config.kinds):
+            self._wake.wait(interval)
+            return
+        deadline = time.monotonic() + interval
+        while (remaining := deadline - time.monotonic()) > 0:
+            if self._wake.wait(min(2.0, remaining)) or self._stop.is_set():
+                return
+            for container, previous in links.items():
+                current = bluetooth.container_connected(container)
+                # If a previously live container disappears, rescan its nodes.
+                if bool(current) != previous:
+                    return
 
     def _request_refresh(self) -> None:
         """Wakes the poll loop so it reads the devices again.
@@ -885,7 +904,7 @@ class TrayApp:
             window.set_update_available(False)
 
     def check_update_async(self, on_result=None, on_error=None,
-                           on_retry=None) -> None:
+                           on_retry=None, *, refresh: bool = False) -> None:
         """Looks for a newer release without blocking the interface.
 
         The check runs in a thread, because it has to wait for GitHub.
@@ -897,7 +916,7 @@ class TrayApp:
 
         def worker():
             try:
-                release = update.retry_transient(check_for_update, report_retry)
+                release = check_for_update(refresh=refresh, on_retry=report_retry)
             except UpdateError as exc:
                 if on_error is not None:
                     self._post_to_window(on_error, str(exc))

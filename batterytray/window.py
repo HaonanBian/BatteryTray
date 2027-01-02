@@ -87,9 +87,9 @@ def show_update_dialog(window):
         if dialog.winfo_exists():
             dialog.show_check_retry(attempt, reason)
 
-    def check_again():
+    def check_again(refresh=True):
         app.check_update_async(on_result=found, on_error=failed,
-                               on_retry=retry)
+                               on_retry=retry, refresh=refresh)
 
     def skip(version):
         if hasattr(app, "skip_update_version"):
@@ -97,7 +97,7 @@ def show_update_dialog(window):
 
     dialog = UpdateDialog(window, window.family, window.dpi, on_install=install,
                           on_check=check_again, on_skip=skip)
-    check_again()
+    check_again(refresh=False)
     return dialog
 
 
@@ -128,6 +128,7 @@ class BatteryWindow(tk.Tk):
                       f"{scale_pixels(300, self.dpi)}")
 
         self._cards: list[DeviceCard] = []
+        self._mouse_dialog = None
         # How many cards fit next to each other. One until the window is
         # wide enough for two.
         self._columns = 1
@@ -424,6 +425,8 @@ class BatteryWindow(tk.Tk):
 
     def set_devices(self, devices: list) -> None:
         """Rebuilds the device cards."""
+        if self._mouse_dialog is not None:
+            self._mouse_dialog.check_connection(devices)
         # Every child has to go; destroying only the cards would leave the
         # placeholder label behind and the list would grow on every refresh.
         for child in self.list_frame.winfo_children():
@@ -564,12 +567,12 @@ class BatteryWindow(tk.Tk):
         self.app.rename_device(original_name, new_name)
 
     def _open_mouse_settings(self, original_name: str, display_name: str,
-                             product_id: int | None) -> None:
+                             product_id: int | None, address: str = "") -> None:
         """Opens the settings window of a mouse."""
         from .mousesettingsdialog import ask_mouse_settings
 
-        ask_mouse_settings(self, display_name or original_name, product_id,
-                           self.family, self.dpi)
+        ask_mouse_settings(self, original_name, product_id,
+                           self.family, self.dpi, address=address)
 
     def toggle_panel(self) -> None:
         """Shows or hides the popup with the battery levels."""

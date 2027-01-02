@@ -14,7 +14,7 @@ const devices = ['mouse','keyboard','headset','controller'].map((kind,i)=>({
  runtime:['约 1 小时 15 分钟充满','约 50 分钟充满','','约剩 2.5 小时'][i],
  details:[['连接方式','蓝牙'],['状态','已连接']]
 }));
-const state = { settings, devices, taskDark:true, failed:false, refreshed:'09:16:00', tab:0, version:'3.1.3' };
+const state = { settings, devices, taskDark:true, failed:false, refreshed:'09:16:00', tab:0, version:'3.1.4' };
 const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,736,740,780,1024];
 (async()=>{
  const b=await chromium.launch({channel:'msedge',headless:true});
@@ -127,8 +127,12 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   let homes=0;
   for(const width of [320,360,410,411,438,740]){
    await resize(width);
+   const baseline=new Map();
    for(const style of [0,1,2])for(const mode of [1,2]){
     await open('home',{devices:mixed,settings:{...settings,style,mode}});
+    const list=await p.locator('.device-home .roster').innerHTML();
+    if(style===0)baseline.set(mode,list);
+    else assert.equal(list,baseline.get(mode),'Device icon style changed the home list');
     const aligned=await p.evaluate(()=>{
      const box=e=>e.getBoundingClientRect();
      const rows=[...document.querySelectorAll('.home-row')];
@@ -148,12 +152,49 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
     assert.deepEqual(await p.locator('.home-row .level').allTextContents(),['48%','72%','100%','16%','—']);
     assert.equal(await p.locator('.connected-count').innerText(),'4 个已连接');
     assert.equal(await p.locator('.offline .state').innerText(),'未连接');
+    assert.equal(await p.locator('.offline [data-op=mouse]').count(),0);
+    assert.equal(await p.locator('.offline [data-op=rename]').count(),1);
     assert.equal((await p.locator('.offline .level').textContent()).trim(),'—');
     assert.equal(await p.locator('.state.low svg,.state.charging svg,.state.full svg').count(),4);
     homes++;
    }
   }
   console.log(homes,'home layouts with mixed actions, states and aligned readings passed.');
+  // Replay a settings save while the same home window stays open.
+  await resize(438);
+  const pair=[{...devices[0],connected:true,charging:false,pct:92},
+              {...devices[3],connected:true,charging:false,pct:10}];
+  const homeState={...state,devices:pair,settings:{...settings,style:2}};
+  const linked={...pair[0],name:'ROG KERIS WIRELESS AIMPOINT',connection:'蓝牙连接',pct:93,runtime:''};
+  await open('home',{...homeState,devices:[linked]});
+  assert.equal(await button('mouse').count(),1);
+  await button('refresh').click();
+  assert(await posted('refresh'));
+  await incoming({...homeState,cmd:'snapshot',devices:[{...linked,connected:false,connection:'未连接'}]});
+  assert.equal(await p.locator('.connected-count').innerText(),'0 个已连接');
+  assert.equal(await button('mouse').count(),0);
+  assert.doesNotMatch(await p.locator('.roster').innerText(),/93%/);
+  await capture('keris-disconnected');
+  await incoming({...homeState,cmd:'snapshot',devices:[linked]});
+  assert.equal(await button('mouse').count(),1);
+  assert.equal(await p.locator('.level').innerText(),'93%');
+  await open('home',homeState);
+  await button('details').click();
+  const homeList=p.locator('.device-home .roster');
+  const fixed=await homeList.innerHTML();
+  for(const style of [0,1,2]){
+   await incoming({...homeState,cmd:'saved',settings:{...settings,style}});
+   assert.equal(await homeList.innerHTML(),fixed);
+  }
+  await incoming({...homeState,cmd:'snapshot',devices:[{...pair[0],pct:91},pair[1]]});
+  assert.deepEqual(await p.locator('.home-row .level').allTextContents(),['91%','10%']);
+  await button('details').click();
+  const trayIcons=new Set();
+  for(const style of [0,1,2]){
+   await open('panel',{devices:pair,settings:{...settings,style}});
+   trayIcons.add(await p.locator('.fly-row .face').first().innerHTML());
+  }
+  assert.equal(trayIcons.size,3,'Tray icon styles must remain distinct');
   await resize(438);await open('home');await capture('home');
   assert.equal(await p.locator('.workspace .brand').innerText(),'BatteryTray');
   assert.equal(await p.locator('.workspace .brand small').count(),0);
@@ -178,6 +219,117 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   await open('home',{devices:[{...devices[0],name:'<b>不渲染标签</b>',pct:0},{...devices[1],pct:null,connected:false}]});
   assert.equal(await p.locator('.model b').count(),0);
   assert.match(await p.locator('.lowest').innerText(),/0%/);
+  const keris={openId:12,name:'ROG KERIS WIRELESS AIMPOINT',connection:'蓝牙连接',phase:'loading'};
+  const config={...keris,phase:'ready',connection:'2.4G',complete:true,editable:true,stagedDpi:true,
+   defaultStages:[400,800,1600,3200],
+   active:1,stages:[400,800,1600,3200],dpi:800,rate:500,rates:[125,250,500,1000],minDpi:100,maxDpi:35000,
+   options:['默认值','无操作','鼠标按键：前进键'],buttons:['左键','右键','滚轮中键','后退键','前进键','DPI 键','滚轮上','滚轮下']
+    .map((name,id)=>({id,name,label:'默认值'}))};
+  const mouseState=fields=>incoming({cmd:'mouseState',mouseState:{...keris,...fields}});
+  const mouseFrame=p.locator('.mouse-window');
+  const setStage=p.locator('[data-stage="1"]');
+  const resetStages=button('mouseAction','resetStages');
+  async function resetDraft(){
+   assert.equal(await resetStages.innerText(),'重置');
+   assert(await resetStages.evaluate(b=>{
+    const title=b.parentElement.querySelector('h3');
+    return title.innerText==='DPI 挡位'&&title.getBoundingClientRect().right<=b.getBoundingClientRect().left;
+   }));
+   const sent=()=>p.evaluate(()=>window.sent.filter(m=>m.op==='mouseAction').length);
+   const before=await sent();
+   await resetStages.click();
+   assert.equal(await sent(),before);
+   assert.equal(await mouseFrame.locator('dialog[open]').count(),0);
+   assert.match(await mouseFrame.locator('.mouse-notice').innerText(),/已填入默认挡位.*应用/);
+   assert.deepEqual(await mouseFrame.locator('[data-stage]').evaluateAll(xs=>xs.map(x=>x.valueAsNumber)),
+    config.defaultStages);
+  }
+  const inlineError={phase:'failed',reason:'鼠标处于休眠状态，请移动鼠标后重试。'};
+  for(const width of [320,360,476,740])for(const mode of [1,2]){
+   await resize(width);
+   await open('mouse',{settings:{...settings,theme:3,mode},mouseState:keris});
+   assert.doesNotMatch(await mouseFrame.innerText(),/1600|1000|出厂|应用/);
+   await mouseState({...inlineError,bluetooth:true,reason:'请改用 USB 数据线或 2.4 GHz 接收器，刷新设备列表后重新打开设置。'});
+   assert.equal(await mouseFrame.locator('input,select').count(),0);
+   assert.match(await mouseFrame.innerText(),/蓝牙连接仅支持读取电量/);
+   if(width===476)await capture('mouse-bluetooth-'+mode);
+   await button('mouseRefresh').click();
+   assert.deepEqual(await p.evaluate(()=>window.sent.slice(-3).map(m=>m.op)),['hide','home','refresh']);
+   await mouseState({...inlineError,reason:'<b>无响应</b>'});
+   assert.equal(await mouseFrame.locator('.update-detail b').count(),0);
+   await button('mouseAction','retry').click();
+   assert.deepEqual(await posted('mouseAction'),{op:'mouseAction',openId:12,action:'retry'});
+   await mouseState({...inlineError,connection:'未连接',offline:true,reason:'请重新连接鼠标，刷新设备列表后再打开设置。'});
+   assert.match(await mouseFrame.innerText(),/鼠标已断开/);
+   assert.equal(await mouseFrame.locator('input,select,[data-op=mouseAction]').count(),0);
+   assert.equal(await button('mouseRefresh').count(),1);
+   if(width===476)await capture('mouse-disconnected-'+mode);
+   await mouseState({...config,connection:'蓝牙连接',kerisBle:true,rate:250,rates:[125,250],
+    stages:[500,1000,2000,4000],dpi:1000,
+    buttons:config.buttons.map((b,i)=>i?b:{...b,id:496})});
+   assert.equal(await mouseFrame.locator('[data-mapping]').count(),7);
+   assert.equal(await mouseFrame.locator('[data-rate] option').count(),2);
+   assert.equal(await mouseFrame.locator('[data-op=mouseConfirm]').count(),0);
+   assert.match(await mouseFrame.innerText(),/保留主键/);
+   if(width===476)await capture('keris-ble-'+mode);
+   await mouseFrame.locator('[data-mapping]').first().selectOption('无操作');
+   await mouseFrame.locator('[data-rate]').selectOption('125');
+   await setStage.fill('');
+   await resetDraft();
+   assert.equal(await mouseFrame.locator('[data-current]').innerText(),'800');
+   await button('mouseAction','apply').click();
+   assert.deepEqual(await posted('mouseAction'),{op:'mouseAction',action:'apply',openId:12,active:1,
+    rate:125,dpi:800,stages:config.defaultStages,buttons:['默认值','无操作',...Array(6).fill('默认值')]});
+   await mouseState({...config,stages:[350,1200,2000,6400],dpi:1200});
+   assert(await mouseFrame.evaluate(e=>[e,...e.querySelectorAll('.roster,.block,footer')].every(
+    el=>el.scrollWidth<=el.clientWidth+1)),width+' mouse settings overflow');
+   if(width===476)await capture('mouse-settings-'+mode);
+   await resetDraft();
+   assert.equal(await mouseFrame.locator('[data-current]').innerText(),'800');
+   if(width===476)await capture('dpi-reset-'+mode);
+   await setStage.fill('1250');
+   await incoming({...state,cmd:'snapshot'});
+   await mouseState({...inlineError,openId:11});
+   assert.equal(await setStage.inputValue(),'1250');
+   assert.equal(await mouseFrame.locator('[data-current]').innerText(),'1250');
+   await mouseFrame.locator('[data-mapping]').first().selectOption('无操作');
+   await button('mouseAction','apply').click();
+   assert.deepEqual(await posted('mouseAction'),{op:'mouseAction',action:'apply',openId:12,active:1,
+    rate:500,dpi:1250,stages:[400,1250,1600,3200],buttons:['无操作',...Array(7).fill('默认值')]});
+  }
+  await incoming({...state,cmd:'saved',settings:{...settings,custom:true,night:['#A0C8FF','#18231D',null]}});
+  assert.equal(await setStage.inputValue(),'1250');
+  assert.equal(await mouseFrame.evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(24, 35, 29)');
+  for(const action of ['factory','resetButtons']){
+   await button('mouseConfirm',action).click();
+   assert(await p.locator('dialog').isVisible());
+   await p.keyboard.press('Escape');
+   assert.equal((await posted('mouseAction')).action,action==='factory'?'apply':'factory');
+   await button('mouseConfirm',action).click();
+   await button('mouseAction',action).click();
+   assert.deepEqual(await posted('mouseAction'),{op:'mouseAction',action,openId:12,confirmed:true});
+  }
+  await mouseState({...config,editable:false,readOnly:true});
+  assert(await setStage.isDisabled());
+  assert.doesNotMatch(await mouseFrame.innerText(),/出厂|应用|恢复默认按键|重置/);
+  await mouseState({...config,editable:false,complete:false,rate:null,buttons:[]});
+  assert.match(await mouseFrame.innerText(),/未读取到完整配置/);
+  assert.equal(await resetStages.count(),0);
+  await mouseState({...config,stages:[],defaultStages:[],editable:false,complete:false});
+  assert.equal(await resetStages.count(),0);
+  await mouseState({...config,connection:'USB',active:-1,dpi:null});
+  await resetDraft();
+  assert.equal(await mouseFrame.locator('[data-current]').innerText(),'未读取');
+  await mouseState({...config,stagedDpi:false,connection:'USB',active:-1,name:'Razer Viper',
+   stages:[500,900,1200],defaultStages:[400,800,1600]});
+  await p.locator('[data-dpi]').fill('1600');
+  await p.locator('[name=active]').nth(2).check();
+  await resetStages.click();
+  await button('mouseAction','apply').click();
+  assert.deepEqual((await posted('mouseAction')).stages,[400,800,1600]);
+  assert.equal((await posted('mouseAction')).active,2);
+  assert.equal((await posted('mouseAction')).dpi,1600);
+  console.log('Mouse settings, DPI reset drafts, read errors, retry, confirmation, read-only mode and theme changes passed.');
   const changeUpdate=updateState=>incoming({cmd:'updateState',updateState});
   const updateAction=async action=>{
    await button('updateAction',action).click();
@@ -186,7 +338,7 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   const release={phase:'available',version:'3.0.3',automatic:true,setup:true,size:'11.7 MB',
    notes:'· 检查更新窗口跟随应用主题和明暗模式。\n· 主窗口标题更简洁，版本号可在设置中查看。'};
   const progress={phase:'downloading',version:release.version,percent:42,received:'4.9 MB',size:release.size};
-  const phases=[{phase:'checking'},{phase:'current'},release,{phase:'checkFailed',reason:'无法连接到 GitHub，请检查网络后重试。'},
+  const phases=[{phase:'checking'},{phase:'current'},release,{phase:'checkFailed',reason:'GitHub 已限流，12:30:00 后可重试。请查看发布页。'},
     progress,{phase:'retrying',version:release.version,attempt:1,reason:'连接超时'},
     {...release,phase:'installFailed',reason:'下载中断，请重试。'},{phase:'done'},
     {phase:'retrying',operation:'check',attempt:2,reason:'连接超时'}];
@@ -220,6 +372,7 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
   await updateAction('check');
   await changeUpdate({phase:'checkFailed',reason:'<b>网络超时</b>'});
   assert.equal(await p.locator('.update-detail b').count(),0);
+  await updateAction('releases');
   await updateAction('check');
   await changeUpdate({...release,version:'<b>3.0.3</b>',notes:'<img src=x>\n'+'长说明'.repeat(420)});
   const notes=p.locator('.update-notes');
@@ -357,9 +510,9 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
      return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;
     });
   });
-  for(const [view,width,height] of [['home',320,220],['settings',360,300],['update',340,240]]){
+  for(const [view,width,height] of [['home',320,220],['settings',360,300],['update',340,240],['mouse',320,300]]){
    await resize(width,height);
-   await open(view,{devices:longList,updateState:release});
+   await open(view,{devices:longList,updateState:release,mouseState:config});
    for(const edge of ['n','ne','e','se','s','sw','w','nw']){
     const inset=edge.length===1?3:8;
     const x=edge.includes('w')?inset:edge.includes('e')?width-inset:width/2;
@@ -383,7 +536,7 @@ const widths = [320,360,390,438,480,530,540,560,580,600,640,670,685,686,687,710,
    }
    await resize(1200,800);
    assert(await fitsWindow(),view+' wide window');
-   await open(view,{resized:true,updateState:release});
+   await open(view,{resized:true,updateState:release,mouseState:config});
    assert(await fitsWindow(),view+' reopen');
   }
   await open('panel');

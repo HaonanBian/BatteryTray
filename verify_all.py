@@ -743,7 +743,8 @@ class _KerisHandle:
         self.closed = True
 
 
-def test_keris_aimpoint_24g_hidapi_reports(monkeypatch):
+@pytest.mark.parametrize("active,expected_dpi", [(1, 400), (3, 1600), (5, 0), (None, 0)])
+def test_keris_aimpoint_24g_hidapi_reports(monkeypatch, active, expected_dpi):
     """Replay MI_00 on 0B05:1A68, including FF AA before valid replies."""
     plain = dict(vendor_id=0x0B05, product_id=0x1A68, usage_page=0xFF01,
                  usage=1, path=b"hid#vid_0b05&pid_1a68&mi_00#1", serial_number="A")
@@ -756,7 +757,8 @@ def test_keris_aimpoint_24g_hidapi_reports(monkeypatch):
     rate = bytes.fromhex("12 04 00 00 ff ff ff ff ff ff ff ff 03 00 02") + bytes(49)
     dpi = bytes.fromhex("12 04 02 00 07 00 07 00 0f 00 0f 00 1f 00 1f 00 "
                         "3f 00 3f 00") + bytes(44)
-    handle = _KerisHandle([[error, battery], [error, rate], [dpi]])
+    profile = [] if active is None else [bytes([0x12] + [0] * 9 + [1, active]).ljust(64, b"\0")]
+    handle = _KerisHandle([[error, battery], [error, rate], [dpi], profile])
     monkeypatch.setattr(asusmouse.hid, "device", lambda: handle)
     monkeypatch.setattr(asusmouse.time, "sleep", lambda _: None)
 
@@ -767,11 +769,11 @@ def test_keris_aimpoint_24g_hidapi_reports(monkeypatch):
     mouse = found[0]
     assert (mouse.product_id, mouse.connection) == (0x1A68, "2.4G")
     assert (mouse.percent, mouse.charging, mouse.connected) == (45, True, True)
-    assert (mouse.polling_rate, mouse.dpi) == (1000, 400)
+    assert (mouse.polling_rate, mouse.dpi) == (1000, expected_dpi)
     assert handle.closed and handle.path == plain["path"]
     assert [p.status for p in probes] == ["成功"]
     assert [p[:4].hex() for p in handle.writes] == [
-        "00120700", "00120400", "00120402"]
+        "00120700", "00120400", "00120402", "00120000"]
     assert all(len(p) == 65 for p in handle.writes)
 
 
@@ -1942,6 +1944,10 @@ def test_a_sleeping_razer_mouse_stays_in_the_list(monkeypatch):
         def __exit__(self, *exc):
             pass
 
+    # Model the receiver as well as its silent handle. This test is about
+    # the sleeping state and must also run on a machine without that mouse.
+    monkeypatch.setattr(razer, "_candidate_interfaces",
+                        lambda: [dict(product_id=0x00C1, path=b"mock-receiver")])
     monkeypatch.setattr(razer, "_HidHandle", SleepyHandle)
     devices = razer.read_devices()
 
@@ -4279,6 +4285,40 @@ def test_quick_panel_stays_open_until_clicked_outside(gui_window):
         panel.destroy()
 
 
+@pytest.mark.parametrize("button", [0x201, 0x204, 0x207, 0x20B])
+def test_quick_panel_uses_press_location_even_immediately_after_open(gui_window, monkeypatch, button):
+    import ctypes
+    from batterytray import quickpanel
+
+    hooks = []
+    monkeypatch.setattr(quickpanel.user32, "SetWindowsHookExW", lambda *args: 1)
+    monkeypatch.setattr(quickpanel.user32, "UnhookWindowsHookEx", lambda hook: hooks.append(hook))
+    monkeypatch.setattr(quickpanel.user32, "CallNextHookEx", lambda *args: 10)
+    panel = quickpanel.QuickPanel(gui_window)
+
+    def press(x, y):
+        point = quickpanel.wt.POINT(x, y)
+        assert panel._watcher._procedure(0, button, ctypes.addressof(point)) == 10
+        point.x = point.y = 0  # The hook's memory is valid only during the callback.
+        panel.after_cancel(panel._watch_id)
+        panel._watch()
+
+    try:
+        panel.show()
+        gui_window.update_idletasks()
+        press(panel.winfo_rootx() + 10, panel.winfo_rooty() + 10)
+        assert panel._visible and panel._watch_id
+        press(-200, -100)
+        assert not panel._visible and not panel.winfo_viewable()
+        assert hooks == [1] and panel._watch_id is None
+        panel.show()
+        assert panel._visible and panel._watch_id
+        panel.hide()
+        assert hooks == [1, 1] and panel._watch_id is None
+    finally:
+        panel.destroy()
+
+
 def test_destroying_an_open_quick_panel_stops_the_mouse_watcher(gui_window):
     from unittest.mock import Mock
     from batterytray.quickpanel import QuickPanel
@@ -6212,6 +6252,207 @@ def test_a_release_without_assets_is_still_readable():
     assert release.version == "v1.3.0"
     assert release.asset_url == ""
     assert release.setup_url == ""
+
+
+_RELEASE_ROOT = "https://github.com/HaonanBian/BatteryTray/releases"
+_TAG_PAGE = _RELEASE_ROOT + "/tag/v4.0.0"
+_ASSET_LIST = _RELEASE_ROOT + "/expanded_assets/v4.0.0"
+_PROGRAM_URL = _RELEASE_ROOT + "/download/v4.0.0/BatteryTray-4.0.0.exe"
+
+
+def _release_response(url, body=b""):
+    from unittest.mock import Mock
+
+    response = Mock(url=url, status=200)
+    response.read.side_effect = [body, b""]
+    return response
+
+
+def _api_response():
+    import json
+
+    payload = {"tag_name": "v4.0.0", "html_url": _TAG_PAGE, "body": "说明",
+               "assets": [{"name": "BatteryTray-4.0.0.exe", "size": 125,
+                           "browser_download_url": _PROGRAM_URL}]}
+    return _release_response(update.LATEST_RELEASE_URL, json.dumps(payload).encode())
+
+
+def _page_responses():
+    path = _PROGRAM_URL.removeprefix("https://github.com")
+    return [_release_response(_TAG_PAGE),
+            _release_response(_ASSET_LIST, f'<a href="{path}">BatteryTray</a>'.encode())]
+
+
+@pytest.fixture
+def github_check(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(update, "_checker", update._ReleaseChecker())
+    clock = Mock(wraps=time)
+    clock.time.return_value = 1_800_000_000
+    clock.sleep = Mock()
+    monkeypatch.setattr(update, "time", clock)
+    get = Mock()
+    monkeypatch.setattr(update.wininet, "open_url", get)
+    return get, clock
+
+
+def test_release_cache_refresh_expiry_and_failed_refresh(github_check):
+    get, clock = github_check
+    get.side_effect = [_api_response(), _api_response(), _api_response(),
+                       update.wininet.HttpError(403), update.wininet.HttpError(404),
+                       _api_response()]
+    release = update.check_for_update("3.1.3")
+    assert release.update_url == _PROGRAM_URL
+    assert release.notes == "说明" and release.asset_size == 125
+    assert update.check_for_update("4.0.0") is None
+    get.assert_called_once()
+    assert update.fetch_latest(refresh=True) == release
+    clock.time.return_value += update._CACHE_SECONDS
+    assert update.fetch_latest() == release and get.call_count == 3
+    with pytest.raises(update.UpdateError, match="拒绝访问"):
+        update.fetch_latest(refresh=True)
+    assert update.fetch_latest() == release and get.call_count == 6
+    clock.sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("headers,code,body,delay", [
+    ({"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1800000085"}, 403, b"", 85),
+    ({"x-ratelimit-remaining": "0", "X-RateLimit-Reset": "1800000085",
+      "Retry-After": "100"}, 403, b"", 100),
+    ({"Retry-After": "42", "X-RateLimit-Remaining": "17"}, 403, b"", 42),
+    ({"Retry-After": "Fri, 15 Jan 2027 08:01:12 GMT"}, 429, b"", 72),
+    ({"Retry-After": "invalid"}, 429, b"", 60),
+    ({"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "0"}, 403, b"", 60),
+    ({}, 403, b'{"message":"You have exceeded a secondary rate limit."}', 60),
+    ({"X-RateLimit-Remaining": "14", "X-RateLimit-Reset": "1800000050"}, 403, b"", 0),
+])
+def test_github_limit_deadline(headers, code, body, delay):
+    error = update.wininet.HttpError(code, headers, body)
+    now = 1_800_000_000
+    assert update._limit_until(error, now) == (now + delay if delay else 0)
+
+
+def test_release_fallback_cooldown_restart_and_recovery(github_check, monkeypatch):
+    get, clock = github_check
+    limited = update.wininet.HttpError(403, {"X-RateLimit-Remaining": "0",
+                                             "X-RateLimit-Reset": "1800000090"})
+    get.side_effect = [limited, *_page_responses(), *_page_responses(),
+                       *_page_responses(), _api_response()]
+    found = update.check_for_update("3.1.3")
+    assert found.url == _TAG_PAGE and found.update_url == _PROGRAM_URL
+    assert update.check_for_update("4.0.0") is None
+    assert get.call_count == 3
+    assert update.fetch_latest(refresh=True) == found
+    monkeypatch.setattr(update, "_checker", update._ReleaseChecker())
+    clock.time.return_value += 89
+    assert update.fetch_latest() == found
+    clock.time.return_value += 1
+    assert update.fetch_latest().notes == "说明"
+    assert [call.args[0] for call in get.call_args_list] == [
+        update.LATEST_RELEASE_URL, *([update.RELEASES_PAGE_URL, _ASSET_LIST] * 3),
+        update.LATEST_RELEASE_URL]
+    clock.sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("page,listing,href", [
+    (_TAG_PAGE.replace("https:", "http:"), _ASSET_LIST, _PROGRAM_URL),
+    (_TAG_PAGE.replace("github.com", "github.com.example"), _ASSET_LIST, _PROGRAM_URL),
+    (_TAG_PAGE.replace("HaonanBian", "other"), _ASSET_LIST, _PROGRAM_URL),
+    (_TAG_PAGE + "-beta.1", _ASSET_LIST, _PROGRAM_URL),
+    (_TAG_PAGE + "?test", _ASSET_LIST, _PROGRAM_URL),
+    (_TAG_PAGE, _ASSET_LIST.replace("BatteryTray", "other"), _PROGRAM_URL),
+    (_TAG_PAGE, _ASSET_LIST, _PROGRAM_URL.replace("github.com", "example.org")),
+    (_TAG_PAGE, _ASSET_LIST, _PROGRAM_URL.replace("v4.0.0", "v3.0.0")),
+    (_TAG_PAGE, _ASSET_LIST, _PROGRAM_URL.replace("-4.0.0.exe", "-Setup-4.0.0.exe")),
+    (_TAG_PAGE, _ASSET_LIST, _PROGRAM_URL.replace(".exe", "-portable.zip")),
+    (_TAG_PAGE, _ASSET_LIST, ""),
+])
+def test_release_fallback_must_confirm_tag_and_asset(github_check, page, listing, href):
+    get, clock = github_check
+    first = _release_response(page)
+    second = _release_response(listing, f'<a href="{href}">{_PROGRAM_URL}</a>'.encode())
+    get.side_effect = [update.wininet.HttpError(429, {"Retry-After": "35"}), first, second]
+    resume = time.strftime("%H:%M:%S", time.localtime(clock.time() + 35))
+    with pytest.raises(update.UpdateError, match=f"限流.*{resume}.*发布页"):
+        update.check_for_update("4.0.0")
+    first.close.assert_called_once()
+    if page == _TAG_PAGE:
+        second.close.assert_called_once()
+    else:
+        assert get.call_count == 2
+    clock.sleep.assert_not_called()
+
+
+def test_release_api_still_retries_transient_errors(github_check):
+    from unittest.mock import Mock
+
+    get, clock = github_check
+    retry = Mock()
+    get.side_effect = [update.wininet.HttpError(503), _api_response()]
+    assert update.fetch_latest(on_retry=retry).notes == "说明"
+    clock.sleep.assert_called_once_with(2)
+    retry.assert_called_once()
+    assert all(call.args[0] == update.LATEST_RELEASE_URL for call in get.call_args_list)
+
+
+def test_release_rejects_wrong_api_assets(github_check):
+    import json
+
+    get, _ = github_check
+    filenames = ["BatteryTray-Setup-4.0.0.exe", "BatteryTray-4.0.0-portable.zip",
+                 "Other.exe", "BatteryTray-4.0.1.exe"]
+    assets = [dict(name=f, browser_download_url=f"{_RELEASE_ROOT}/download/v4.0.0/{f}")
+              for f in filenames]
+    assets.append(dict(name="BatteryTray-4.0.0.exe", browser_download_url="https://example.org/a.exe"))
+    payload = dict(tag_name="v4.0.0", assets=assets, html_url="https://example.org")
+    get.return_value = _release_response(update.LATEST_RELEASE_URL, json.dumps(payload).encode())
+    release = update.fetch_latest()
+    assert release.url == _TAG_PAGE and release.setup_url == assets[0]["browser_download_url"]
+    assert not release.program_url and not release.update_url
+
+
+def test_github_bad_cooldown_file_does_not_prevent_check(github_check, tmp_path):
+    get, _ = github_check
+    path = tmp_path / "BatteryTray" / "github-api-until"
+    path.mkdir(parents=True)  # Both reading and writing a deadline will fail.
+    get.side_effect = [update.wininet.HttpError(429), *_page_responses(), *_page_responses()]
+    assert update.fetch_latest().update_url == _PROGRAM_URL
+    assert update.fetch_latest(refresh=True).update_url == _PROGRAM_URL
+    assert sum(call.args[0] == update.LATEST_RELEASE_URL for call in get.call_args_list) == 1
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_overlapping_release_checks_share_a_result(github_check, monkeypatch, success):
+    from concurrent.futures import ThreadPoolExecutor
+
+    get, clock = github_check
+    joined = threading.Event()
+
+    class Pending(update.Future):
+        def result(self, *args, **kwargs):
+            joined.set()
+            return super().result(*args, **kwargs)
+
+    def respond(url, **kwargs):
+        assert joined.wait(timeout=5)
+        if success:
+            return _api_response()
+        raise update.wininet.HttpError(403)
+
+    monkeypatch.setattr(update, "Future", Pending)
+    get.side_effect = respond
+    with ThreadPoolExecutor(2) as pool:
+        checks = [pool.submit(update.fetch_latest, refresh=True) for _ in range(2)]
+        for check in checks:
+            if success:
+                assert check.result().update_url == _PROGRAM_URL
+            else:
+                with pytest.raises(update.UpdateError, match="拒绝访问"):
+                    check.result()
+    assert get.call_count == (1 if success else 2)
+    clock.sleep.assert_not_called()
 
 
 def test_the_check_reports_a_new_release():

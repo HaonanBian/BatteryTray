@@ -168,7 +168,7 @@ class MouseSettings:
     onboard_dpi_y: int = 0
     polling_rate: int = 0
     stages: list[DpiStage] = field(default_factory=list)
-    # The stage the DPI button starts on, counted from zero.
+    # The stage the DPI button starts on, counted from zero (-1 if unread).
     active_stage: int = 0
 
     @property
@@ -382,6 +382,8 @@ def _candidate_interfaces() -> list[dict]:
     """Lists the HID interfaces that can carry mouse configuration commands."""
     candidates = []
     for dev in hidsupport.enumerate_interfaces(RAZER_VID):
+        if dev.get("vendor_id") != RAZER_VID:
+            continue
         is_mouse = (dev["usage_page"] == USAGE_PAGE_GENERIC_DESKTOP
                     and dev["usage"] == USAGE_MOUSE)
         if not is_mouse:
@@ -509,6 +511,9 @@ class MouseController:
         response = _query_checked(
             self._handle, TX_MOUSE, CMD_CLASS_DPI, CMD_GET_DPI_STAGES,
             bytes([0x01]), data_size=0x26, label="读取 DPI 挡位")
+        # As in set_stages, the arguments start with storage, one-based
+        # active stage and count. Zero denotes an unknown active stage.
+        active = response[10]
         count = response[11]
         stages: list[DpiStage] = []
         for index in range(min(count, MAX_DPI_STAGES)):
@@ -518,7 +523,7 @@ class MouseController:
             dpi = (response[offset + 1] << 8) | response[offset + 2]
             if dpi <= 0:
                 continue
-            stages.append(DpiStage(dpi=dpi))
+            stages.append(DpiStage(dpi=dpi, active=index + 1 == active))
         return stages
 
     def set_stages(self, stages: list[DpiStage],
@@ -672,9 +677,10 @@ class MouseController:
             raise
         except MouseConfigError:
             stages = []
+        active = next((i for i, stage in enumerate(stages) if stage.active), -1)
         return MouseSettings(dpi_x=dpi_x, dpi_y=dpi_y,
                              onboard_dpi_x=onboard_x, onboard_dpi_y=onboard_y,
-                             polling_rate=polling, stages=stages)
+                             polling_rate=polling, stages=stages, active_stage=active)
 
     def apply_settings(self, dpi: int | None = None,
                        polling_rate: int | None = None,
@@ -715,11 +721,15 @@ def open_mouse(product_id: int | None = None) -> MouseController | None:
     ``product_id`` narrows the search to one device; without it the first
     mouse that responds to the configuration commands is used.
     """
+    candidates = _candidate_interfaces()
+    if product_id is not None:
+        candidates = [d for d in candidates if d["product_id"] == product_id]
+        if hidsupport.ambiguous_mouse_interfaces(candidates):
+            raise MouseConfigError("检测到多只同型号鼠标，请只连接要设置的鼠标后重试。")
+
     errors: list[str] = []
-    for dev in _candidate_interfaces():
+    for dev in candidates:
         pid = dev["product_id"]
-        if product_id is not None and pid != product_id:
-            continue
         path = dev["path"]
         if isinstance(path, bytes):
             path = path.decode("utf-8", errors="replace")

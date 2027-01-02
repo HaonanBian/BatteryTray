@@ -27,6 +27,8 @@ internal sealed class Desktop : ApplicationContext
     private MessageData latest;
     private object updateState;
     private int updateOpenId;
+    private object mouseState;
+    private int mouseOpenId;
     private bool exiting;
     public string Title { get; private set; }
 
@@ -108,9 +110,25 @@ internal sealed class Desktop : ApplicationContext
                 }
                 return;
             }
+            // The selected mouse and its read result belong to one opening.
+            // A battery snapshot can arrive before the WebView is ready.
+            if (cmd == "mouseState" || cmd == "focusMouse")
+            {
+                Surface mouse;
+                if (!windows.TryGetValue("mouse", out mouse) || !mouse.Wanted) return;
+                if (cmd == "focusMouse") mouse.BringForward();
+                else
+                {
+                    var state = (MessageData)data["mouseState"];
+                    if (Convert.ToInt32(state["openId"]) != mouseOpenId) return;
+                    mouseState = state;
+                    mouse.Send(line);
+                }
+                return;
+            }
             latest = data;
             if (cmd == "saved" && windows.ContainsKey("settings")) windows["settings"].Dismiss();
-            if (cmd == "home" || cmd == "settings" || cmd == "panel" || cmd == "update")
+            if (cmd == "home" || cmd == "settings" || cmd == "panel" || cmd == "update" || cmd == "mouse")
             {
                 if (data.ContainsKey("openId")) openId = Convert.ToInt32(data["openId"]);
                 if (cmd == "update")
@@ -118,6 +136,12 @@ internal sealed class Desktop : ApplicationContext
                     updateOpenId = openId;
                     updateState = data["updateState"];
                     data.Remove("updateState");
+                }
+                if (cmd == "mouse")
+                {
+                    mouseOpenId = openId;
+                    mouseState = data["mouseState"];
+                    data.Remove("mouseState");
                 }
                 Open(cmd, 0);
             }
@@ -164,6 +188,12 @@ internal sealed class Desktop : ApplicationContext
             try { output.WriteLine(json.Serialize(new { op = "updateClosed", openId = updateOpenId })); }
             catch (IOException) { Quit(); return; }
         }
+        if (key == "mouse")
+        {
+            mouseState = null;
+            try { output.WriteLine(json.Serialize(new { op = "mouseClosed", openId = mouseOpenId })); }
+            catch (IOException) { Quit(); return; }
+        }
         // A window awaiting its first WebView layout is wanted but not visible.
         foreach (var window in windows.Values) if (window.Wanted) return;
         idle.Start();
@@ -177,6 +207,7 @@ internal sealed class Desktop : ApplicationContext
         state["tab"] = tab;
         state["resized"] = windows[key].UserSized;
         if (key == "update") state["updateState"] = updateState;
+        if (key == "mouse") state["mouseState"] = mouseState;
         return json.Serialize(state);
     }
 
@@ -197,6 +228,10 @@ internal sealed class Desktop : ApplicationContext
             case "devices": Open("settings", 1); break;
             case "updateAction":
                 if (form.Wanted && windows.ContainsKey("update") && windows["update"] == form)
+                    output.WriteLine(line);
+                break;
+            case "mouseAction":
+                if (form.Wanted && windows.ContainsKey("mouse") && windows["mouse"] == form)
                     output.WriteLine(line);
                 break;
             case "save": case "rename": case "refresh": case "mouse": case "diagnose": case "update":
@@ -232,6 +267,12 @@ internal sealed class Surface : Form
     private bool ready, positioned;
     private Point anchor;
     private int tab;
+    private delegate IntPtr MouseProc(int code, IntPtr message, IntPtr data);
+    private readonly MouseProc panelMouse;
+    private IntPtr mouseHook;
+    private int panelGeneration;
+    private Point? outsidePress;
+    private int pressTime;
     public bool Wanted { get; private set; }
     public bool UserSized { get; private set; }
 
@@ -239,6 +280,10 @@ internal sealed class Surface : Form
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SetWindowsHookEx(int id, MouseProc proc, IntPtr module, uint thread);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int index, ref int value, int bytes);
 
     public Surface(Desktop app, string key)
@@ -246,7 +291,7 @@ internal sealed class Surface : Form
         this.app = app;
         this.key = key;
         Text = app.Title + " · " + (key == "home" ? "我的设备" : key == "settings" ? "设置" :
-                                    key == "update" ? "检查更新" : "电量");
+                                    key == "update" ? "检查更新" : key == "mouse" ? "鼠标设置" : "电量");
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -259,6 +304,15 @@ internal sealed class Surface : Form
         Location = Screen.FromPoint(Cursor.Position).WorkingArea.Location;
         if (key == "panel")
         {
+            panelMouse = OnPanelMouse;
+            VisibleChanged += (s, e) => {
+                // Windows can deny foreground activation to this separate UI
+                // process. In that case an outside click never fires Deactivate.
+                if (Visible && Wanted && mouseHook == IntPtr.Zero)
+                    mouseHook = SetWindowsHookEx(14 /* WH_MOUSE_LL */, panelMouse, GetModuleHandle(null), 0);
+                else if (!Visible) StopPanelWatch();
+            };
+            Deactivate += (s, e) => Dismiss();
             // Avoid WinForms tabbing into the first device on first Show().
             // BringForward still focuses the WebView for keyboard navigation.
             web.TabStop = false;
@@ -275,7 +329,46 @@ internal sealed class Surface : Form
         FormClosing += (s, e) => {
             if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Dismiss(); }
         };
-        if (key == "panel") Deactivate += (s, e) => Dismiss();
+    }
+
+    IntPtr OnPanelMouse(int code, IntPtr message, IntPtr data)
+    {
+        // Left, right, middle or extra button down. Do not capture or consume
+        // input. The first field of MSLLHOOKSTRUCT is the signed screen POINT.
+        int msg = (int)message;
+        if (code >= 0 && (msg == 0x201 || msg == 0x204 || msg == 0x207 || msg == 0x20B)
+            && Wanted && Visible && !Disposing && !IsDisposed)
+        {
+            var point = new Point(Marshal.ReadInt32(data), Marshal.ReadInt32(data, 4));
+            if (!Bounds.Contains(point))
+            {
+                if (msg == 0x201)
+                {
+                    outsidePress = point;
+                    pressTime = Environment.TickCount;
+                }
+                // Return to Windows before hiding. Never close a later opening.
+                int generation = panelGeneration;
+                BeginInvoke((Action)(() => {
+                    if (generation == panelGeneration && !IsDisposed) Dismiss();
+                }));
+            }
+        }
+        return CallNextHookEx(IntPtr.Zero, code, message, data);
+    }
+
+    void StopPanelWatch()
+    {
+        panelGeneration++;
+        if (mouseHook == IntPtr.Zero) return;
+        UnhookWindowsHookEx(mouseHook);
+        mouseHook = IntPtr.Zero;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && key == "panel") StopPanelWatch();
+        base.Dispose(disposing);
     }
 
     int Physical(int cssPixels)
@@ -304,14 +397,14 @@ internal sealed class Surface : Form
 
     int PreferredWidth()
     {
-        return Physical(key == "panel" ? 386 : key == "settings" ? 740 : 438);
+        return Physical(key == "panel" ? 386 : key == "settings" ? 740 : key == "mouse" ? 476 : 438);
     }
 
     void SetMinimum()
     {
         var area = Screen.FromControl(this).WorkingArea;
         int width = key == "settings" ? 360 : key == "update" ? 340 : 320;
-        int height = key == "settings" ? 300 : key == "update" ? 240 : 220;
+        int height = key == "settings" || key == "mouse" ? 300 : key == "update" ? 240 : 220;
         MinimumSize = new Size(Math.Min(Physical(width), area.Width - 16),
                                Math.Min(Physical(height), area.Height - 16));
     }
@@ -362,9 +455,23 @@ internal sealed class Surface : Form
 
     public void Request(int tab)
     {
+        anchor = Cursor.Position;
+        if (outsidePress.HasValue)
+        {
+            // pystray toggles on button UP. A second click on the tray icon
+            // already closed the panel on DOWN and must not reopen it.
+            Point down = outsidePress.Value;
+            outsidePress = null;
+            if (unchecked((uint)(Environment.TickCount - pressTime)) <= SystemInformation.DoubleClickTime
+                && Math.Abs(down.X - anchor.X) <= SystemInformation.DoubleClickSize.Width
+                && Math.Abs(down.Y - anchor.Y) <= SystemInformation.DoubleClickSize.Height)
+            {
+                app.OnDismissed(key);
+                return;
+            }
+        }
         Wanted = true;
         this.tab = tab;
-        anchor = Cursor.Position;
         if (key == "panel" || !positioned) Location = Screen.FromPoint(anchor).WorkingArea.Location;
         if (ready) Send(app.Snapshot(key, tab));
     }

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import asusmouse, mouseconfig
+from . import asusmouse, kerisble, mouseconfig
 from .mouseconfig import DpiStage, MOUSE_BUTTON_IDS
 
 
@@ -27,6 +27,17 @@ class MouseSettingsError(Exception):
 
 class MouseSleeping(MouseSettingsError):
     """The mouse did not answer because it is asleep."""
+
+
+@dataclass(frozen=True)
+class KerisStage:
+    """The Aimpoint range extends beyond the Razer driver's limit."""
+
+    dpi: int
+
+    def __post_init__(self):
+        if not asusmouse.MIN_DPI <= self.dpi <= asusmouse.MAX_DPI or self.dpi % 50:
+            raise ValueError("请检查月刃 DPI 挡位。")
 
 
 @dataclass(frozen=True)
@@ -50,10 +61,18 @@ class MouseSettings:
 
     dpi: int
     polling_rate: int
-    stages: list[DpiStage]
+    stages: list[DpiStage | KerisStage]
     active_stage: int
     supported_rates: tuple[int, ...]
     has_stages: bool
+    keris_ble: bool = False
+
+    @property
+    def max_dpi(self):
+        return asusmouse.MAX_DPI if self.keris_ble else mouseconfig.MAX_DPI
+
+    def stage(self, dpi):
+        return KerisStage(dpi) if self.keris_ble else DpiStage(dpi)
 
 
 class MouseAdapter:
@@ -97,15 +116,21 @@ class MouseAdapter:
     def _asus_settings(self) -> MouseSettings:
         """Reads the settings of an ASUS mouse."""
         settings = self._controller.get_settings()
-        stages = [DpiStage(dpi=stage.dpi_x) for stage in settings.dpi_stages]
+        ble = isinstance(self._controller, kerisble.KerisController)
+        stage_type = KerisStage if ble else DpiStage
+        stages = [stage_type(dpi=stage.dpi_x) for stage in settings.dpi_stages]
+        # ROG reports one-based stages. Never present the first stage as
+        # the current DPI if the separate profile query did not answer.
+        active = settings.active_dpi_stage - 1
+        if not 0 <= active < len(stages):
+            active = -1
         return MouseSettings(
-            dpi=settings.dpi_stages[0].dpi_x if settings.dpi_stages else 0,
+            dpi=stages[active].dpi if active >= 0 else 0,
             polling_rate=settings.polling_rate,
             stages=stages,
-            # The ASUS protocol counts DPI stages from one, the common
-            # interface from zero.
-            active_stage=max(0, settings.active_dpi_stage - 1),
-            supported_rates=asusmouse.SUPPORTED_POLLING_RATES,
+            active_stage=active,
+            supported_rates=kerisble.RATES if ble else asusmouse.SUPPORTED_POLLING_RATES,
+            keris_ble=ble,
             has_stages=bool(settings.dpi_stages),
         )
 
@@ -207,6 +232,8 @@ class MouseAdapter:
 
     def reset_all_buttons(self) -> None:
         """Restores every button to its factory default."""
+        if isinstance(self._controller, kerisble.KerisController):
+            raise MouseSettingsError("蓝牙模式请逐个恢复按键。")
         try:
             self._controller.reset_all_buttons()
         except mouseconfig.MouseAsleepError as exc:
@@ -226,6 +253,8 @@ class MouseAdapter:
         protocol has a real factory reset command, so the driver writes
         the defaults one by one.
         """
+        if isinstance(self._controller, kerisble.KerisController):
+            raise MouseSettingsError("蓝牙模式不支持恢复出厂设置。")
         try:
             self._controller.reset_to_factory()
         except mouseconfig.MouseAsleepError as exc:
@@ -237,8 +266,8 @@ class MouseAdapter:
         except asusmouse.AsusMouseError as exc:
             raise MouseSettingsError(str(exc)) from exc
 
-    def apply_settings(self, dpi: int, polling_rate: int,
-                       stages: list[DpiStage]) -> None:
+    def apply_settings(self, dpi: int | None, polling_rate: int | None,
+                       stages: list[DpiStage | KerisStage], active_stage: int = 0) -> None:
         """Writes the settings and reads them back for a check."""
         try:
             if self.vendor == "asus":
@@ -250,7 +279,8 @@ class MouseAdapter:
                 return
             self._controller.apply_settings(dpi=dpi,
                                            polling_rate=polling_rate,
-                                           stages=stages)
+                                           stages=stages,
+                                           active_stage=active_stage)
         except mouseconfig.MouseAsleepError as exc:
             raise MouseSleeping(str(exc)) from exc
         except asusmouse.AsusMouseAsleep as exc:
@@ -322,25 +352,39 @@ def _asus_options() -> dict[str, tuple[str, int, int]]:
 
 def is_asus_device(device_name: str) -> bool:
     """Whether a device name belongs to an ASUS mouse."""
-    lowered = device_name.lower()
-    return "rog" in lowered or "asus" in lowered or "asustek" in lowered
+    brand = device_name.strip().casefold().replace("_", " ").partition(" ")[0]
+    return brand in ("rog", "asus", "asustek")
 
 
 def open_mouse(device_name: str,
-               product_id: int | None = None) -> MouseAdapter | None:
-    """Opens the mouse that belongs to a device.
+               product_id: int | None = None, *, address: str = "") -> MouseAdapter | None:
+    """Open only the selected mouse, using its original name and PID.
 
-    The vendor is guessed from the device name, because the two brands
-    use completely different protocols and a wrong guess only shows up as
-    a device that does not answer.
+    Windows Bluetooth rows have no USB PID. Passing None to either
+    low-level driver would open the first responding mouse of that brand.
     """
-    if is_asus_device(device_name):
-        controller = asusmouse.open_mouse(product_id)
-        if controller is not None:
-            return MouseAdapter(controller, "asus")
+    is_rog = is_asus_device(device_name)
+    razer = device_name.strip().casefold().replace("_", " ").startswith("razer ")
+    if not (is_rog or razer):
+        raise MouseSettingsError("暂不支持这款鼠标的板载设置。")
+    if product_id is None or (is_rog and product_id == asusmouse.PRODUCT_BLUETOOTH):
+        if address and kerisble.is_keris(device_name):
+            try:
+                return MouseAdapter(kerisble.KerisController(address), "asus")
+            except (asusmouse.AsusMouseError, OSError) as exc:
+                raise MouseSettingsError(str(exc)) from exc
+        raise MouseSettingsError(
+            "未识别到可用的蓝牙配置接口。请改用 USB 数据线或 2.4 GHz 接收器，"
+            "刷新设备列表后重新打开设置。")
+    if is_rog and product_id not in asusmouse.ASUS_DEVICES:
+        raise MouseSettingsError("暂不支持这款鼠标的板载设置。")
+    try:
+        driver = asusmouse if is_rog else mouseconfig
+        controller = driver.open_mouse(product_id)
+    except (asusmouse.AsusMouseAsleep, mouseconfig.MouseAsleepError) as exc:
+        raise MouseSleeping(str(exc)) from exc
+    except (asusmouse.AsusMouseError, mouseconfig.MouseConfigError) as exc:
+        raise MouseSettingsError(str(exc)) from exc
+    if controller is None:
         return None
-
-    controller = mouseconfig.open_mouse(product_id)
-    if controller is not None:
-        return MouseAdapter(controller, "razer")
-    return None
+    return MouseAdapter(controller, "asus" if is_rog else "razer")

@@ -78,11 +78,12 @@ function homeRow(d,i){
    button('accept',i,svg('check',16),'tool',undefined,'确定改名')+
    button('discard',i,svg('close',15),'tool',undefined,'取消改名')+'</div></div>';
  }
- const controls=(d.kind==='mouse'?button('mouse',i,svg('gear',15),'tool pen',undefined,'鼠标板载设置'):'')+
+ const controls=(d.kind==='mouse'&&d.connected?button('mouse',i,svg('gear',15),'tool pen',undefined,'鼠标板载设置'):'')+
   button('rename',i,svg('edit',15),'tool pen',undefined,'修改'+kind+'名称');
  const desc='<span class="detail">'+kind+'<span class="sep">·</span><span class="state '+state+'">'+
   stateIcon(state)+text+'</span></span>';
- const glyph=s.style===2?svg(g,26):icon(d,40,s.style,palette().invert);
+ // The home list always identifies the device. Icon styles apply to the tray.
+ const glyph=svg(g,26);
  const value='<b class="'+state+'">'+amount(d)+'</b>';
  const open=expanded.has(d.id);
  const details=open?'<div class="details">'+d.details.map(([k,v])=>
@@ -140,6 +141,7 @@ function updateWindow(state){
   case 'checkFailed':
    icon='alert';title='检查更新失败';
    detail=escapeText(reason);
+   links=action('releases','查看发布页'+external);
    buttons=close('关闭')+action('check','重试',main);
    break;
   case 'available':
@@ -228,7 +230,11 @@ function paintWorkspace(){
 function redraw(){
  if(view==='settings'){render();return}
  const p=paintWorkspace();
- if(view==='update'){
+ if(view==='mouse'){
+  const scroll=workspace.querySelector('.roster')?.scrollTop;
+  workspace.innerHTML=mouseWindow(snapshot.mouseState);
+  if(scroll)workspace.querySelector('.roster').scrollTop=scroll;
+ }else if(view==='update'){
   workspace.innerHTML=updateWindow(snapshot.updateState);
   paintProgress(snapshot.updateState);
  }else{
@@ -246,7 +252,11 @@ workspace.addEventListener('click',event=>{
  const b=event.target.closest('button[data-op]');
  if(!b)return;
  const op=b.dataset.op, d=snapshot.devices[Number(b.dataset.value)];
- if(op==='updateAction'){
+ if(op==='mouseAction')mouseAction(b.dataset.value);
+ else if(op==='mouseConfirm')mouseConfirm(b.dataset.value);
+ else if(op==='mouseCancel')b.closest('dialog').close();
+ else if(op==='mouseRefresh'){send('hide');send('home');send('refresh')}
+ else if(op==='updateAction'){
   send(op,{action:b.dataset.value});
  }else if(op==='refresh'){
   if(!refreshing){refreshing=true;redraw();send('refresh')}
@@ -262,13 +272,13 @@ workspace.addEventListener('click',event=>{
   if(expanded.has(d.id))expanded.delete(d.id);else expanded.add(d.id);
   redraw();
   workspace.querySelector('[data-op="details"][data-value="'+b.dataset.value+'"]')?.focus({preventScroll:true});
- }else if(op==='mouse')send('mouse',{id:d.id});
+ }else if(op==='mouse'){if(d?.connected)send('mouse',{id:d.id})}
  else send(op);
 });
 
 // The panel can receive Escape before a button has focus.
 document.addEventListener('keydown',e=>{
- if(e.defaultPrevented||e.isComposing)return;
+ if(e.defaultPrevented||e.isComposing||workspace.querySelector('dialog[open]'))return;
  if(e.key==='Enter'&&e.target.matches('.name-field')){e.preventDefault();rename()}
  if(e.key==='Escape'){
   if(editingId){editingId=null;redraw()}
@@ -320,7 +330,7 @@ bridge.addEventListener('message',event=>{
  }
  if(data.cmd==='error'){
   // Save and rename errors belong to the other windows.
-  if(view==='update')return;
+  if(view==='update'||view==='mouse')return;
   const target=surface.querySelector('[role=status]');
   if(target)target.textContent=data.message;
   return;
@@ -336,6 +346,15 @@ bridge.addEventListener('message',event=>{
   workspace.hidden=view==='settings';el.hidden=!workspace.hidden;
   root.scrollTop=0;
   window.scrollTo(0,0);
+ }else if(view==='mouse'){
+  if(data.cmd==='mouseState'&&data.mouseState.openId===snapshot.mouseState.openId){
+   snapshot.mouseState=data.mouseState;
+   redraw();measureWindow();
+  }else if(data.cmd==='saved'){
+   snapshot.settings=s=data.settings;
+   paintWorkspace();
+  }
+  return;
  }else if(view==='update'){
   if(data.cmd!=='updateState'){
    // Polls must not reset focus, selected text or the release notes' scroll position.
@@ -368,6 +387,6 @@ bridge.addEventListener('message',event=>{
 media.addEventListener('change',()=>{
  if(s?.mode!==0)return;
  draft=null;
- if(view==='update')paintWorkspace();else redraw();
+ if(view==='update'||view==='mouse')paintWorkspace();else redraw();
 });
 send('ready');

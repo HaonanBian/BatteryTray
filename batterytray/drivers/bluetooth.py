@@ -30,6 +30,7 @@ import ctypes.wintypes as wt
 import datetime
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 
 setupapi = ctypes.WinDLL("setupapi", use_last_error=True)
@@ -75,13 +76,20 @@ PID_BATTERY_LEVEL = 2
 # recent value proves the device was reachable at that moment.
 PID_BATTERY_REPORTED = 7
 
-# The device enumeration property set. Property id 15 is the "is connected"
-# flag the Bluetooth stack maintains for every paired node.
+# This node flag is only a fallback. Some HID nodes never set it.
 FMTID_DEVICE_ENUM = GUID(
     0x83DA6326, 0x97A6, 0x4088,
     (ctypes.c_ubyte * 8)(0x94, 0x53, 0xA1, 0x92, 0x3F, 0x57, 0x3B, 0x29),
 )
 PID_IS_CONNECTED = 15
+
+# System.Devices.ContainerId on the battery node and System.Devices.Connected
+# on its device container. A paired BLE HID node remains present when off.
+_CONTAINER_ID = PROPERTYKEY(
+    GUID.from_buffer_copy(uuid.UUID("8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c").bytes_le), 2)
+_CONNECTED = PROPERTYKEY(
+    GUID.from_buffer_copy(uuid.UUID("78c34fc8-104a-4aca-9ea4-524d52996e57").bytes_le), 55)
+_DEVICE_CONTAINER = 2
 
 # DEVPKEY_Bluetooth_* lives in its own property set.
 FMTID_BLUETOOTH_INFO = GUID(
@@ -168,6 +176,73 @@ setupapi.SetupDiGetDeviceRegistryPropertyW.argtypes = [
     wt.HANDLE, ctypes.POINTER(SP_DEVINFO_DATA), wt.DWORD, ctypes.POINTER(wt.DWORD),
     ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD)]
 setupapi.SetupDiDestroyDeviceInfoList.argtypes = [wt.HANDLE]
+
+
+class _DEVPROPCOMPKEY(ctypes.Structure):
+    _fields_ = [("key", PROPERTYKEY), ("store", wt.DWORD), ("locale", wt.LPCWSTR)]
+
+
+class _DEVPROPERTY(ctypes.Structure):
+    _fields_ = [("key", _DEVPROPCOMPKEY), ("type", wt.DWORD),
+                ("size", wt.DWORD), ("data", ctypes.c_void_p)]
+
+
+_PropertyPtr = ctypes.POINTER(_DEVPROPERTY)
+try:
+    _query = ctypes.WinDLL("cfgmgr32")
+    _query.DevGetObjectProperties.argtypes = [
+        wt.DWORD, wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.POINTER(_DEVPROPCOMPKEY),
+        ctypes.POINTER(wt.DWORD), ctypes.POINTER(_PropertyPtr)]
+    _query.DevGetObjectProperties.restype = wt.LONG
+    _query.DevFreeObjectProperties.argtypes = [wt.DWORD, _PropertyPtr]
+    _query.DevFreeObjectProperties.restype = None
+except (OSError, AttributeError):
+    _query = None
+
+
+def _container_id(dev_info, info) -> str:
+    value = GUID()
+    kind, size = wt.DWORD(), wt.DWORD()
+    ok = setupapi.SetupDiGetDevicePropertyW(
+        dev_info, ctypes.byref(info), ctypes.byref(_CONTAINER_ID), ctypes.byref(kind),
+        ctypes.byref(value), ctypes.sizeof(value), ctypes.byref(size), 0)
+    if not ok or kind.value != 0x0D or size.value != 16:  # DEVPROP_TYPE_GUID
+        return ""
+    guid = uuid.UUID(bytes_le=bytes(value))
+    return "{" + str(guid) + "}" if guid.int else ""
+
+
+def container_connected(container: str) -> bool | None:
+    """Read a live Windows link flag without opening or waking the mouse."""
+    if not container or _query is None:
+        return None
+    key = _DEVPROPCOMPKEY(_CONNECTED, 0, None)
+    count, props = wt.DWORD(), _PropertyPtr()
+    try:
+        status = _query.DevGetObjectProperties(
+            _DEVICE_CONTAINER, container, 0, 1, ctypes.byref(key),
+            ctypes.byref(count), ctypes.byref(props))
+    except OSError:
+        return None
+    if status != 0 or not props:
+        return None
+    try:
+        if count.value == 1:
+            prop = props[0]
+            if prop.type == DEVPROP_TYPE_BOOLEAN and prop.size == 1 and prop.data:
+                return bool(ctypes.c_ubyte.from_address(prop.data).value)
+        return None
+    finally:
+        _query.DevFreeObjectProperties(count, props)
+
+
+# Keep the poller's links even when the UI hides offline rows. A diagnostic
+# scan on a different thread must not replace the poller's snapshot.
+_links = threading.local()
+
+
+def mouse_links() -> dict[str, bool]:
+    return getattr(_links, "mice", {}).copy()
 
 
 # --------------------------------------------------------------------------
@@ -395,6 +470,7 @@ class BluetoothDevice:
     # hours old stamp there.
     registry_seen: datetime.datetime | None = None
     registry_connected: datetime.datetime | None = None
+    container: str = ""
 
 
 def _friendly_name(dev_info: wt.HANDLE, info: SP_DEVINFO_DATA) -> str:
@@ -670,6 +746,7 @@ def read_devices() -> list[BluetoothDevice]:
     device is only reported as connected when Windows says so, or when it
     reported its battery level recently enough to prove it is reachable.
     """
+    _links.mice = {}
     dev_info = setupapi.SetupDiGetClassDevsW(
         None, None, None, DIGCF_ALLCLASSES | DIGCF_PRESENT)
     invalid = ctypes.c_void_p(-1).value
@@ -687,6 +764,7 @@ def read_devices() -> list[BluetoothDevice]:
     # not change between two polls a minute apart, so the answer is kept
     # for a short while instead of being asked of the radio every poll.
     radio = _cached_radio_connected_addresses()
+    live_radio = None
     found: dict[str, BluetoothDevice] = {}
     try:
         index = 0
@@ -717,24 +795,13 @@ def read_devices() -> list[BluetoothDevice]:
             plain = _plain_address(address)
             record = registry.get(plain, {})
 
-            # The radio knows which devices it is talking to right now.
-            # That is the only source that is always right, so it wins
-            # over the flags of the device node.
-            radio_state = None
-            for candidate in _radio_address_candidates(plain):
-                if candidate in radio:
-                    radio_state = radio[candidate][0]
-                    break
-            if radio_state is None:
-                # The radio does not mention the device at all. It may
-                # be switched off, or the radio may not have picked it
-                # up. The flags and the stamps of the device node
-                # decide.
-                connected = _read_boolean_property(
-                    dev_info, info, FMTID_DEVICE_ENUM, PID_IS_CONNECTED)
-            else:
-                connected = radio_state
-
+            kind = _classify(name, _kind_from_class_of_device(record))
+            # Check the exact container before using any cached radio answer.
+            # BLE mice can be absent from the classic Bluetooth radio list.
+            container = _container_id(dev_info, info) if kind == "mouse" else ""
+            link = container_connected(container) if container else None
+            if link is not None:
+                _links.mice[container] = link
             last_report = _read_filetime_property(
                 dev_info, info, FMTID_BLUETOOTH, PID_BATTERY_REPORTED)
             # The stamp of the device node itself. It is written whenever
@@ -747,17 +814,26 @@ def read_devices() -> list[BluetoothDevice]:
             registry_seen = _registry_last_seen(record)
             registry_connected = _registry_last_connected(record)
 
-            if radio_state is not None:
-                # The radio answered for this device, so it decides.
-                reachable = radio_state
-            else:
-                reachable = _decide_connection(connected, last_report,
-                                               last_seen, registry_seen,
-                                               registry_connected, now)
+            reachable = link
+            if reachable is None:
+                # Never reuse a cached radio answer for a mouse on refresh.
+                if kind == "mouse" and live_radio is None:
+                    live_radio = _radio_connected_addresses()
+                states = live_radio if kind == "mouse" else radio
+                reachable = next((states[k][0] for k in _radio_address_candidates(plain)
+                                  if k in states), None)
+            if reachable is None:
+                connected = _read_boolean_property(
+                    dev_info, info, FMTID_DEVICE_ENUM, PID_IS_CONNECTED)
+                # A fresh timestamp alone cannot establish a live mouse link.
+                reachable = (connected is True if kind == "mouse" else
+                             _decide_connection(connected, last_report, last_seen,
+                                                registry_seen, registry_connected, now))
 
             found[key] = BluetoothDevice(
                 name=name, address=address, percent=min(100, level),
-                kind=_classify(name, _kind_from_class_of_device(record)),
+                kind=kind,
+                container=container,
                 connected=reachable,
                 last_report=last_report,
                 last_seen=last_seen,

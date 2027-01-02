@@ -1,6 +1,6 @@
 # BatteryTray
 
-[English](README.en.md) · [下载 3.1.3](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.3) · [经典版 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [支持的设备](#支持的设备) · [报告问题](https://github.com/HaonanBian/BatteryTray/issues)
+[English](README.en.md) · [下载 3.1.4](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.4) · [经典版 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [支持的设备](#支持的设备) · [报告问题](https://github.com/HaonanBian/BatteryTray/issues)
 
 在 Windows 任务栏点一下，就能看到无线鼠标、键盘、蓝牙耳机和手柄的电量。BatteryTray 会根据每台设备的使用记录估算还能用多久、充电还需多久，默认在电量降至 20% 时提醒你。
 
@@ -8,11 +8,13 @@
 
 ## 下载与更新
 
-**[3.1.3](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.3)** 面向 Windows x64。使用 2.x、3.0.x 或 3.1.0 至 3.1.2 的用户可以右键托盘图标，选择「检查更新」。如需保留经典界面，可下载 [2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2)。
+**[3.1.4](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.4)** 面向 Windows x64。使用 2.x、3.0.x 或 3.1.0 至 3.1.3 的用户可以右键托盘图标，选择「检查更新」。如需保留经典界面，可下载 [2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2)。
 
 拖动「我的设备」「设置」或「检查更新」窗口的任意一条边或一个角，即可调整大小。刷新电量或切换设置页时，窗口会保持你调整的尺寸。界面进程退出后，重新打开的窗口恢复默认大小。
 
-3.1.3 修复了 ROG 月刃 Wireless AimPoint 通过 2.4 GHz 接收器连接时可能读不到电量的问题。使用数字电池样式时，「我的设备」在右侧显示电量百分比，设备名旁不再显示小电池。检查更新或下载时遇到临时网络故障，程序会自动重试。
+3.1.4 修复了蓝牙鼠标断开后仍显示旧电量的问题。Windows 报告断开后，托盘会移除该鼠标的图标。主窗口为各种显示样式统一使用设备图标，电量百分比靠右显示。检查更新遇到 GitHub API 限流时，程序会尝试从发布页获取新版。
+
+点击在线鼠标旁的齿轮打开「鼠标设置」。点击「DPI 挡位」旁的「重置」可预填默认值，点「应用」才会写入。月刃 Wireless AimPoint 的四挡默认值为 400、800、1600 和 3200 DPI，当前挡位保持不变。
 
 安装向导复用主程序，卸载程序只占 12 KiB。通过「检查更新」升级时，程序会自动替换能确认为旧版官方安装包副本的卸载程序。
 
@@ -22,9 +24,9 @@
 
 | 使用方式 | 下载 | 适用场景 |
 | --- | --- | --- |
-| 安装版 | [BatteryTray-Setup-3.1.3.exe](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.3/BatteryTray-Setup-3.1.3.exe) | 首次安装，带开始菜单快捷方式和卸载程序 |
-| 单文件版 | [BatteryTray-3.1.3.exe](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.3/BatteryTray-3.1.3.exe) | 双击运行，也是旧版在线更新使用的文件 |
-| 便携版 | [BatteryTray-3.1.3-portable.zip](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.3/BatteryTray-3.1.3-portable.zip) | 解压后运行 BatteryTray.exe，附说明和诊断脚本 |
+| 安装版 | [BatteryTray-Setup-3.1.4.exe](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.4/BatteryTray-Setup-3.1.4.exe) | 首次安装，带开始菜单快捷方式和卸载程序 |
+| 单文件版 | [BatteryTray-3.1.4.exe](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.4/BatteryTray-3.1.4.exe) | 双击运行，也是旧版在线更新使用的文件 |
+| 便携版 | [BatteryTray-3.1.4-portable.zip](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.4/BatteryTray-3.1.4-portable.zip) | 解压后运行 BatteryTray.exe，附说明和诊断脚本 |
 
 新版沿用原有的设备昵称、提醒设置和续航记录。新界面使用 Microsoft Edge WebView2 运行时，无法启动时会切回经典界面。需要回退时，先退出托盘程序，再用 [2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) 的对应安装包或单文件程序替换。
 
@@ -105,7 +107,7 @@ python -m venv .venv
 
 ### ROG 鼠标：HID 报文
 
-ROG 月刃无线 AimPoint 走的是另一套 HID 协议。命令包是 64 字节负载，直连时前面再加 1 字节 report id（共 65 字节），Omni 接收器则是 64 字节含 report id：
+ROG 月刃无线 AimPoint 在 USB 和接收器模式下使用另一套 HID 协议。命令包是 64 字节负载，直连时前面再加 1 字节 report id（共 65 字节），Omni 接收器则是 64 字节含 report id：
 
 | 偏移 | 字段 |
 |------|------|
@@ -175,7 +177,7 @@ Windows 把电量写进设备节点后**不会清除**。耳机关机、超出�
 | 类型 | 说明 |
 |------|------|
 | 雷蛇无线鼠标 | 设备表共 65 个型号，transaction id 取自 OpenRazer 设备库 |
-| ROG 月刃无线 AimPoint | 有线、2.4G 接收器、Omni 接收器和蓝牙连接；USB/2.4G 下可读写电量与参数 |
+| ROG 月刃无线 AimPoint | 有线、2.4G 接收器、Omni 接收器和蓝牙连接；支持 USB、2.4G 和兼容蓝牙固件下的鼠标设置 |
 | 罗技无线鼠标 / 键盘 | HID++ 2.0，支持 Unifying/Bolt 接收器下多设备；只读电量 |
 | ATK / VXE / VGN 无线鼠标 | 两种 Nordic 方案，只读电量 |
 | VXE V75 Pro 无线键盘 | 从厂商状态通知读取电量，只读 |
@@ -302,7 +304,7 @@ issue（内容已经填好了，粘贴给我就行）。
 | **DPI 挡位** | 最多 5 档，可选鼠标上的 DPI 键默认停在哪一档 |
 | **按键映射** | 每个按键一个下拉菜单，可选**默认值**、无操作、其它鼠标按键、DPI 切换、配置文件切换、双击、连发、滚轮模式 |
 
-所有改动都会**同时写入活动配置和鼠标板载**，所以拔插、重启、换电脑都还在。每次写入后都会**回读校验**，不一致会直接报错而不是假装成功。
+可用设置取决于型号和连接方式。更改 DPI 挡位后，程序会重新读取并核对数值。连接中断后，请重新打开设置确认结果。
 
 ### 按键恢复默认
 
@@ -378,6 +380,7 @@ batterytray/
 └── drivers/
     ├── razer.py      # 雷蛇 HID feature report（读电量）
     ├── mouseconfig.py # 雷蛇鼠标参数（DPI、回报率、挡位、按键映射）
+    ├── kerisble.py   # 月刃 P709 蓝牙设置
     ├── asusmouse.py  # ROG 鼠标 HID 协议（电量、DPI、回报率、按键）
     ├── mouseadapter.py # 把不同厂商驱动包成同一套接口
     ├── logitech.py   # 罗技 HID++ 2.0 电量（鼠标 / 键盘）
@@ -402,7 +405,7 @@ batterytray/
 - 蓝牙设备离线时不会显示电量（显示「未连接」）；重新开机后需要等耳机上报一次电量才会恢复
 - 电量显示的是原始刻度换算值，实际可能有 ±2% 误差
 - 雷蛇耳机（Kraken / BlackShark）使用独立的厂商协议，未纳入本版本
-- ROG 鼠标的参数设置只在 USB 有线或 2.4G 接收器下有效；蓝牙模式使用 BLE HID，Windows 不暴露厂商控制接口
+- 月刃 Wireless AimPoint（P709）在蓝牙模式下需要匹配的 FFF0 服务。蓝牙模式保留左键，不提供整机恢复和全键重置。蓝牙回报率按设备配置推算，支持情况取决于固件
 - ROG 月刃 AimPoint 本体最高 1000 Hz；2000 Hz 以上只属于其他带 booster 接收器的型号
 - 回报率上限取决于连接方式：有线 1000 Hz，2000 Hz 以上需要 HyperPolling 接收器
 

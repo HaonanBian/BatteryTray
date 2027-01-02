@@ -1,6 +1,6 @@
 # BatteryTray
 
-[中文说明](README.md) · [Download 3.1.3](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.3) · [Classic 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [Report a device issue](https://github.com/HaonanBian/BatteryTray/issues)
+[中文说明](README.md) · [Download 3.1.4](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.4) · [Classic 2.3.2](https://github.com/HaonanBian/BatteryTray/releases/tag/v2.3.2) · [Report a device issue](https://github.com/HaonanBian/BatteryTray/issues)
 
 Click a Windows tray icon to check your wireless mouse, keyboard, Bluetooth headset and controller batteries. BatteryTray estimates time left and time to full from each device’s history. It alerts you at 20% by default.
 
@@ -8,11 +8,13 @@ Click a Windows tray icon to check your wireless mouse, keyboard, Bluetooth head
 
 ## Get started
 
-**[3.1.3](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.3) is available for Windows x64.** To upgrade from 2.x, 3.0.x or 3.1.0 through 3.1.2, right-click the tray icon and choose **检查更新** (Check for updates). Your device names, preferences and battery history carry over.
+**[3.1.4](https://github.com/HaonanBian/BatteryTray/releases/tag/v3.1.4) is available for Windows x64.** To upgrade from 2.x, 3.0.x or 3.1.0 through 3.1.3, right-click the tray icon and choose **检查更新** (Check for updates). Your device names, preferences and battery history carry over.
 
 Drag any edge or corner to resize the main window, Settings or Check for updates. Refreshing battery levels or switching tabs keeps the size you chose. Windows return to their default size after the interface process exits.
 
-Version 3.1.3 fixes missing battery readings for the ROG Keris Wireless AimPoint on its 2.4 GHz receiver. With the numeric battery style, the main window shows the percentage on the right and leaves more room for device names. Update checks and downloads retry automatically after temporary network failures.
+Version 3.1.4 clears stale battery readings when Windows reports a Bluetooth mouse disconnect. The main window keeps device icons on the left and percentages on the right. If the GitHub API is rate limited, BatteryTray checks the release page.
+
+Open the gear next to a connected mouse. Choose **重置** (Reset) beside the DPI stages to preview the defaults, then **应用** (Apply) to save. The ROG Keris Wireless AimPoint P709 supports Bluetooth settings on compatible firmware. Bluetooth mode preserves the primary button and disables factory and full button resets.
 
 The installer shares the app’s runtime. The uninstaller takes just 12 KiB. In-app updates also replace older uninstallers that exactly match an official installer in a registered installation.
 
@@ -20,7 +22,7 @@ The update window follows the main window’s theme and light or dark mode. You 
 
 About 10 seconds after the last window closes, BatteryTray releases its WebView2 processes. Battery polling and low battery alerts continue. Reopening a window loads the interface again.
 
-1. Choose the [installer](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.3/BatteryTray-Setup-3.1.3.exe), [standalone EXE](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.3/BatteryTray-3.1.3.exe) or [portable ZIP](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.3/BatteryTray-3.1.3-portable.zip).
+1. Choose the [installer](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.4/BatteryTray-Setup-3.1.4.exe), [standalone EXE](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.4/BatteryTray-3.1.4.exe) or [portable ZIP](https://github.com/HaonanBian/BatteryTray/releases/download/v3.1.4/BatteryTray-3.1.4-portable.zip).
 2. Click the battery icon near the clock. The first row has shortcuts to the main window and settings. Expand the tray if the icon is hidden.
 3. Choose a theme under **设置 → 外观**. Switch between a numeric battery and two ring styles. The new interface uses Microsoft Edge WebView2 and falls back to the classic window if the runtime cannot start.
 

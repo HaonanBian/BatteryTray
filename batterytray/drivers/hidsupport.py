@@ -178,6 +178,29 @@ def open_interface(handle, path: bytes | str) -> None:
     handle.open_path(path)
 
 
+def ambiguous_mouse_interfaces(candidates: list[dict]) -> bool:
+    """Check whether a selected PID could address more than one mouse.
+
+    One receiver may expose both MI_00 and MI_02&Col03. Two different
+    paths for the same collection, or two different serials, cannot be
+    selected safely by PID alone. Some receivers lack a unique serial.
+    """
+    serials = {dev["serial_number"] for dev in candidates if dev.get("serial_number")}
+    if len(serials) > 1:
+        return True
+    paths = {}
+    for dev in candidates:
+        path = dev.get("path") or ""
+        if isinstance(path, bytes):
+            path = path.decode("utf-8", errors="surrogateescape")
+        path = path.casefold()
+        match = re.search(r"mi_[0-9a-f]{2}(?:&col[0-9a-f]{2})?", path)
+        channel = match.group() if match else dev.get("interface_number")
+        if paths.setdefault(channel, path) != path:
+            return True
+    return False
+
+
 def matches_ff02_collection(dev: dict, product: str, collection: int) -> bool:
     """Verify the product and Windows MI_01 collection before opening a receiver."""
     path = dev.get("path") or ""
